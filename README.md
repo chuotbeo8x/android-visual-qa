@@ -27,7 +27,7 @@ Công cụ tự động cài file `.apk` lên **điện thoại Android thật (
    - Xuất `report.html` (lọc theo mức độ **và** theo profile, nhãn nguồn lỗi `AI`/`STATIC`/`PIXEL`/`DIFF`, đổi giữa ảnh *Khoanh lỗi / Ảnh gốc / Diff*, dải thông tin thiết bị & hiệu năng), `report.md`, `session.json`, `recorded_flow.json` và **`junit.xml`**.
    - `--fail-on critical|high|medium|low` trả exit code `3` khi vi phạm ngưỡng.
 7. **Bảng điều khiển trực quan (Web UI) & App Windows (`AndroidVisualQA.exe`)**
-   - `python3 -m android_visual_qa ui` mở bảng điều khiển local (`127.0.0.1:8765`, bảo vệ CSRF token, không lưu API key ra file): tự quét điện thoại USB, kéo thả `.apk`, tick chọn Matrix/Checklist/Chiến lược, xem log trực tiếp, nút Dừng an toàn và xem báo cáo HTML ngay trong giao diện.
+   - `python3 -m android_visual_qa ui` mở bảng điều khiển local (`127.0.0.1:8765`, bảo vệ CSRF token, không lưu API key ra file): tự quét điện thoại USB, kéo thả `.apk` **hoặc test trực tiếp app đã cài sẵn** (nút *Lấy app đang mở* và *Quét app đã cài trên máy* kèm lọc nhanh), tick chọn Matrix/Checklist/Chiến lược, xem log trực tiếp, nút Dừng an toàn và xem báo cáo HTML ngay trong giao diện.
    - Đóng gói sẵn file chạy đơn **`AndroidVisualQA.exe`** qua GitHub Actions ([`.github/workflows/build-windows.yml`](.github/workflows/build-windows.yml)) — chỉ cần tải về, đặt thư mục `platform-tools` cạnh `.exe` (nếu máy chưa có `adb`), rồi **nháy đúp** là dùng ngay (hoặc chạy [`Start-Visual-QA.bat`](Start-Visual-QA.bat) nếu máy đã có Python).
 8. **Tự nhận kích thước thực tế khi xoay ngang (`landscape`) & màn gập**
    - Mỗi bước chụp ảnh đều đọc trực tiếp `width × height` thật từ file PNG `screencap` (kèm fallback đọc `dumpsys window displays`), đảm bảo tọa độ `tap`/`scroll` và `bbox` chuẩn 100% cả khi điện thoại xoay ngang.
@@ -131,6 +131,27 @@ python3 -m android_visual_qa figma-compare \
   --figma-url "https://www.figma.com/design/<file_key>/App?node-id=12-34" \
   --provider gemini
 ```
+
+### 6. Kiểm thử app iOS trên macOS (iOS Simulator & iPhone thật)
+Cần chạy trên **macOS có Xcode** và bật **WebDriverAgent (WDA)** (cổng mặc định `http://127.0.0.1:8100`):
+- Dùng bản build đóng gói sẵn **`MobileVisualQA-macOS.zip`** từ GitHub Actions ([`.github/workflows/build-macos.yml`](.github/workflows/build-macos.yml)) hoặc nháy đúp [`Start-Visual-QA.command`](Start-Visual-QA.command).
+- Nếu macOS Gatekeeper cảnh báo file chưa ký Developer ID:
+  ```bash
+  xattr -cr ./MobileVisualQA && chmod +x ./MobileVisualQA
+  ```
+- Ví dụ chạy CLI cho iOS:
+  ```bash
+  python3 -m android_visual_qa doctor
+  python3 -m android_visual_qa run \
+    --platform ios \
+    --wda-url http://127.0.0.1:8100 \
+    --bundle-id com.example.myapp \
+    --matrix light,dark,large-font \
+    --provider gemini
+  # Hoặc cài file .app / .ipa trước khi test:
+  python3 -m android_visual_qa run --platform ios --app path/to/MyApp.app --bundle-id com.example.myapp
+  ```
+- **Lưu ý Windows**: bạn vẫn dùng được 3 chế độ `audit`, `compare`, `figma-compare` cho ảnh chụp màn hình iPhone (chọn nút *Mẫu iOS / iPhone 5.8% / 3.0%* để tự cắt Dynamic Island & Home Indicator).
 
 ## Lưu ý ABI cho Emulator
 Emulator Linux/CI KVM thường chạy `x86_64`, còn điện thoại thật chạy `arm64-v8a`. Nếu gặp `INSTALL_FAILED_NO_MATCHING_ABIS` với app Flutter, build bản debug cho emulator bằng:

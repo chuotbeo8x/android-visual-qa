@@ -20,7 +20,9 @@ from .config import (
     DEFAULT_FORBIDDEN_LABELS,
     DEFAULT_MISSION,
     DEFAULT_PACKAGE,
+    DEFAULT_WDA_URL,
     FAIL_ON_CHOICES,
+    PLATFORM_CHOICES,
     PROVIDER_ENV_VARS,
     STRATEGY_CHOICES,
     SUPPORTED_PROVIDERS,
@@ -37,6 +39,7 @@ from .config import (
 from .detectors import DetectorConfig
 from .emulator import EmulatorManager, check_kvm_status, find_emulator_binary
 from .figma import FigmaError, resolve_figma_token
+from .ios import IosClient, check_wda_status, list_ios_devices
 from .reporter import write_reports
 from .visual_qa import VisualQaAnalyzer, evaluate_quality_gate, resolve_figma_pairs
 from .vlm import VlmError, create_vlm_client
@@ -108,10 +111,34 @@ def _add_vlm_args(parser: argparse.ArgumentParser, *, include_baseline: bool = T
 
 
 def _add_device_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--apk", type=Path, default=None, help="Đường dẫn file .apk cần cài.")
-    parser.add_argument("--package", default=None, help="Android package name.")
-    parser.add_argument("--activity", default=None, help="Launcher activity.")
-    parser.add_argument("--serial", default=None, help="Serial thiết bị ADB (nếu có nhiều máy).")
+    parser.add_argument(
+        "--platform",
+        choices=PLATFORM_CHOICES,
+        default=None,
+        help="Nền tảng mục tiêu: android (mặc định) hoặc ios (iPhone/Simulator qua WebDriverAgent).",
+    )
+    parser.add_argument(
+        "--wda-url",
+        default=None,
+        help=f"URL WebDriverAgent cho iOS (mặc định {DEFAULT_WDA_URL}).",
+    )
+    parser.add_argument(
+        "--apk",
+        "--app",
+        dest="apk",
+        type=Path,
+        default=None,
+        help="Đường dẫn file .apk (Android) hoặc .ipa/.app (iOS) cần cài.",
+    )
+    parser.add_argument(
+        "--package",
+        "--bundle-id",
+        dest="package",
+        default=None,
+        help="Android package name hoặc iOS Bundle ID.",
+    )
+    parser.add_argument("--activity", default=None, help="Launcher activity (Android).")
+    parser.add_argument("--serial", default=None, help="Serial ADB (Android) hoặc UDID (iOS).")
     parser.add_argument("--avd", default=None, help="Tên AVD để tự bật headless emulator.")
     parser.add_argument("--no-headless", action="store_true", help="Hiển thị cửa sổ emulator.")
     parser.add_argument("--no-accel", action="store_true", help="Chạy emulator không dùng KVM.")
@@ -310,6 +337,8 @@ def _build_config_from_args(args: argparse.Namespace) -> RunConfig:
         package=str(pick("package", "package", DEFAULT_PACKAGE)),
         activity=str(pick("activity", "activity", DEFAULT_ACTIVITY)),
         serial=pick("serial", "serial", None),
+        platform=str(pick("platform", "platform", "android") or "android").strip().lower(),
+        wda_url=str(pick("wda_url", "wda_url", "") or "").strip(),
         output_dir=Path(pick("output", "output_dir", "output/latest")),
         max_steps=int(pick("max_steps", "max_steps", 15)),
         step_delay_sec=float(pick("step_delay", "step_delay_sec", 1.2)),
@@ -400,6 +429,19 @@ def _cmd_doctor() -> int:
         print(f"[INFO] OPENAI_BASE_URL: {os.environ['OPENAI_BASE_URL'].strip()}")
     figma_ok = bool(resolve_figma_token())
     print(f"[INFO] Figma API (FIGMA_TOKEN): {'đã đặt' if figma_ok else 'chưa đặt (tùy chọn cho figma-compare từ link)'}")
+
+    print("--- Hỗ trợ iOS (macOS / WebDriverAgent) ---")
+    xcrun_path = shutil.which("xcrun")
+    print(f"[{'OK' if xcrun_path else 'INFO'}] xcrun (Xcode): {xcrun_path or 'chưa có (cần macOS + Xcode cho Simulator/cài IPA)'}")
+    wda_ok, _ = check_wda_status()
+    print(f"[{'OK' if wda_ok else 'INFO'}] WebDriverAgent ({DEFAULT_WDA_URL}): {'đang chạy' if wda_ok else 'chưa chạy (bật WDA khi test iOS)'}")
+    ios_devs = list_ios_devices()
+    if ios_devs:
+        for d in ios_devs:
+            kind = "Simulator" if d.get("is_simulator") else "iPhone"
+            print(f"[OK] Thiết bị iOS ({kind}): {d['model']} ({d['serial']}) — iOS {d.get('android_version') or '?'}")
+    else:
+        print("[INFO] Chưa phát hiện iOS Simulator (Booted) hoặc iPhone kết nối qua WDA.")
     return 0
 
 
@@ -472,13 +514,16 @@ def _run_with_optional_emulator(config: RunConfig, mode: str, flow_path: Path | 
     vlm = create_vlm_client(config.vlm)
 
     def execute(serial: str | None) -> int:
-        adb = AdbClient(serial=serial)
+        if config.platform == "ios":
+            device_client: Any = IosClient(udid=serial, wda_url=config.wda_url)
+        else:
+            device_client = AdbClient(serial=serial)
         if config.apk_path and (not config.package or config.package == DEFAULT_PACKAGE):
-            detected_pkg = adb.detect_package_from_apk(config.apk_path)
+            detected_pkg = device_client.detect_package_from_apk(config.apk_path)
             if detected_pkg:
                 config.package = detected_pkg
 
-        agent = ExplorationAgent(adb, vlm, config)
+        agent = ExplorationAgent(device_client, vlm, config)
         if mode == "replay" and flow_path is not None:
             print(f"[1/2] Đang replay luồng từ {flow_path} (0 token điều hướng)...")
             exploration = agent.run_replay(flow_path)
@@ -491,7 +536,7 @@ def _run_with_optional_emulator(config: RunConfig, mode: str, flow_path: Path | 
             exploration = agent.run_explore()
 
         print(f"[2/2] Đang chấm Visual QA bằng {config.vlm.provider}/{config.vlm.qa_model} (+ static/pixel checks)...")
-        density_dpi = exploration.device_info.density_dpi if exploration.device_info else 420
+        density_dpi = exploration.device_info.density_dpi if exploration.device_info else (480 if config.platform == "ios" else 420)
         analyzer = VisualQaAnalyzer(vlm, config)
         audits = analyzer.audit_steps(exploration.steps, exploration.screen_size, density_dpi=density_dpi)
         exploration.total_input_tokens += analyzer.total_input_tokens
@@ -510,7 +555,7 @@ def _run_with_optional_emulator(config: RunConfig, mode: str, flow_path: Path | 
         _print_summary(written, len(audits), len(exploration.logcat_findings), gate_passed, gate_msg)
         return 0 if gate_passed else 3
 
-    if config.emulator.avd_name:
+    if config.platform != "ios" and config.emulator.avd_name:
         print(f"Đang khởi động Android Emulator AVD '{config.emulator.avd_name}'...")
         with EmulatorManager(config.emulator) as serial:
             return execute(serial)

@@ -50,9 +50,15 @@ class DeviceInfo:
     abi: str = ""
     screen_size: tuple[int, int] = (1080, 2400)
     density_dpi: int = 420
+    platform: str = "android"
+
+    @property
+    def os_label(self) -> str:
+        return "iOS" if self.platform == "ios" else "Android"
 
     def to_dict(self) -> dict[str, object]:
         return {
+            "platform": self.platform,
             "serial": self.serial,
             "model": self.model,
             "manufacturer": self.manufacturer,
@@ -390,6 +396,25 @@ class AdbClient:
         )
         match2 = _FOCUS_PKG_RE.search(res2.stdout_text)
         return match2.group(1) if match2 else ""
+
+    def list_installed_packages(self, *, third_party_only: bool = True) -> list[str]:
+        args = ["shell", "pm", "list", "packages"]
+        if third_party_only:
+            args.append("-3")
+        res = self.run(args, timeout=15.0, check=False)
+        if res.returncode != 0:
+            err = (res.stderr_text or res.stdout_text).strip()
+            raise AdbError(f"Không lấy được danh sách app đã cài: {err}")
+        pkgs: set[str] = set()
+        for raw_line in res.stdout_text.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            if line.startswith("package:"):
+                line = line[len("package:"):].strip()
+            if line and " " not in line:
+                pkgs.add(line)
+        return sorted(pkgs)
 
     def screencap(self, dest_path: Path) -> Path:
         dest_path = Path(dest_path)

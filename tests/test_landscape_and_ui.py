@@ -368,6 +368,73 @@ class TestLandscapeAndWebUi(unittest.TestCase):
             finally:
                 server.shutdown()
 
+    def test_web_ui_installed_app_pickers(self) -> None:
+        from android_visual_qa import web_ui as web_ui_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            server = WebUiServer(host="127.0.0.1", port=0, base_output_dir=tmp_path / "out")
+            url = server.start_in_background()
+            try:
+                # 1. Success: current foreground app + installed packages list
+                with (
+                    mock.patch.object(web_ui_mod.shutil, "which", return_value="/usr/bin/adb"),
+                    mock.patch.object(
+                        web_ui_mod.AdbClient,
+                        "list_devices",
+                        return_value=[("PIXEL1", "device")],
+                    ),
+                    mock.patch.object(
+                        web_ui_mod.AdbClient,
+                        "get_current_package",
+                        return_value="com.demo.shop",
+                    ),
+                    mock.patch.object(
+                        web_ui_mod.AdbClient,
+                        "list_installed_packages",
+                        return_value=["com.demo.bank", "com.demo.shop"],
+                    ) as list_pkgs_mock,
+                ):
+                    with urllib.request.urlopen(f"{url}/api/device/current-app") as resp:
+                        data = json.loads(resp.read().decode("utf-8"))
+                        self.assertEqual(data["serial"], "PIXEL1")
+                        self.assertEqual(data["package"], "com.demo.shop")
+
+                    with urllib.request.urlopen(f"{url}/api/device/packages?serial=PIXEL1") as resp:
+                        data = json.loads(resp.read().decode("utf-8"))
+                        self.assertEqual(data["current_package"], "com.demo.shop")
+                        self.assertEqual(data["packages"], ["com.demo.bank", "com.demo.shop"])
+                        list_pkgs_mock.assert_called_with(third_party_only=True)
+
+                    with urllib.request.urlopen(f"{url}/api/device/packages?all=1") as resp:
+                        self.assertEqual(resp.status, 200)
+                        list_pkgs_mock.assert_called_with(third_party_only=False)
+
+                # 2. Empty foreground app returns 404
+                with (
+                    mock.patch.object(web_ui_mod.shutil, "which", return_value="/usr/bin/adb"),
+                    mock.patch.object(
+                        web_ui_mod.AdbClient,
+                        "list_devices",
+                        return_value=[("PIXEL1", "device")],
+                    ),
+                    mock.patch.object(web_ui_mod.AdbClient, "get_current_package", return_value=""),
+                ):
+                    with self.assertRaises(urllib.error.HTTPError) as ctx_404:
+                        urllib.request.urlopen(f"{url}/api/device/current-app")
+                    self.assertEqual(ctx_404.exception.code, 404)
+
+                # 3. No connected device returns 400
+                with (
+                    mock.patch.object(web_ui_mod.shutil, "which", return_value="/usr/bin/adb"),
+                    mock.patch.object(web_ui_mod.AdbClient, "list_devices", return_value=[]),
+                ):
+                    with self.assertRaises(urllib.error.HTTPError) as ctx_400:
+                        urllib.request.urlopen(f"{url}/api/device/packages")
+                    self.assertEqual(ctx_400.exception.code, 400)
+            finally:
+                server.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

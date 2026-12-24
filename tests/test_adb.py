@@ -177,6 +177,32 @@ class TestAdbClient(unittest.TestCase):
         self.assertTrue(any("android.intent.action.VIEW -d myapp://settings" in c for c in all_cmds))
         self.assertTrue(any("input swipe 50 60 50 60 750" in c for c in all_cmds))
 
+    def test_list_installed_packages(self) -> None:
+        recorded: list[list[str]] = []
+
+        def fake_runner(cmd: list[str], timeout: float) -> CommandResult:
+            recorded.append(cmd)
+            if "-3" in cmd:
+                return CommandResult(
+                    0,
+                    b"package:com.zeta.app\npackage:com.alpha.app\npackage:com.alpha.app\n",
+                    b"",
+                )
+            return CommandResult(
+                0,
+                b"package:com.android.settings\npackage:com.alpha.app\npackage:bad line\n",
+                b"",
+            )
+
+        adb = AdbClient(serial="USB123", adb_path="adb", runner=fake_runner)
+        self.assertEqual(adb.list_installed_packages(third_party_only=True), ["com.alpha.app", "com.zeta.app"])
+        self.assertEqual(
+            adb.list_installed_packages(third_party_only=False),
+            ["com.alpha.app", "com.android.settings"],
+        )
+        self.assertIn("-3", recorded[0])
+        self.assertNotIn("-3", recorded[1])
+
 
 if __name__ == "__main__":
     unittest.main()
