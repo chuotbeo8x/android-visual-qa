@@ -170,8 +170,9 @@ def _build_markdown(
             lines.append(f"- **Profiles**: `{', '.join(exploration.profiles_run)}`")
         if exploration.device_info and (exploration.device_info.model or exploration.device_info.android_version):
             di = exploration.device_info
+            sdk_part = f" (SDK {di.sdk_int})" if di.sdk_int else ""
             lines.append(
-                f"- **Thiết bị**: {di.manufacturer} {di.model} · Android {di.android_version} (SDK {di.sdk_int}) · `{di.abi}` · `{di.density_dpi}dpi`"
+                f"- **Thiết bị**: {di.manufacturer} {di.model} · {di.os_label} {di.android_version}{sdk_part} · `{di.abi}` · `{di.density_dpi}dpi`"
             )
         if exploration.perf and (
             exploration.perf.pss_total_mb is not None or exploration.perf.janky_frames_pct is not None
@@ -421,7 +422,7 @@ def _build_html(
         if exploration.device_info and (exploration.device_info.model or exploration.device_info.android_version):
             di = exploration.device_info
             strip_items.append(
-                f"<span>Thiết bị: <strong>{esc(di.manufacturer)} {esc(di.model)}</strong> (Android {esc(di.android_version)} · {esc(di.abi)} · {di.density_dpi}dpi)</span>"
+                f"<span>Thiết bị: <strong>{esc(di.manufacturer)} {esc(di.model)}</strong> ({esc(di.os_label)} {esc(di.android_version)} · {esc(di.abi)} · {di.density_dpi}dpi)</span>"
             )
         if exploration.perf:
             if exploration.perf.pss_total_mb is not None:

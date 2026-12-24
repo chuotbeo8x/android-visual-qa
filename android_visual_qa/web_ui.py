@@ -29,6 +29,7 @@ from .config import (
     DEFAULT_MISSION,
     DEFAULT_MODELS,
     DEFAULT_PACKAGE,
+    DEFAULT_WDA_URL,
     FAIL_ON_CHOICES,
     PROVIDER_ENV_VARS,
     STRATEGY_CHOICES,
@@ -46,11 +47,13 @@ from .config import (
 from .detectors import DetectorConfig
 from .emulator import EmulatorManager, check_kvm_status, find_emulator_binary
 from .figma import resolve_figma_token
+from .ios import IosClient, check_wda_status, detect_bundle_id_from_app, list_ios_devices
 from .reporter import write_reports
 from .visual_qa import VisualQaAnalyzer, evaluate_quality_gate, resolve_figma_pairs
 from .vlm import create_vlm_client
 
-_SAFE_APK_RE = re.compile(r"^[A-Za-z0-9._-]+\.apk$")
+_SAFE_APK_RE = re.compile(r"^[A-Za-z0-9._-]+\.apk$", re.IGNORECASE)
+_SAFE_APP_RE = re.compile(r"^[A-Za-z0-9._-]+\.(?:apk|ipa)$", re.IGNORECASE)
 _SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _SAFE_CHECKLIST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.md$")
 _MAX_UPLOAD_BYTES = 500 * 1024 * 1024  # 500 MB
@@ -76,6 +79,10 @@ def _collect_env_state() -> dict[str, Any]:
             bool(os.environ.get(var, "").strip()) for var in PROVIDER_ENV_VARS[provider]
         )
 
+    xcrun_path = shutil.which("xcrun")
+    wda_url = os.environ.get("WDA_URL", "").strip() or DEFAULT_WDA_URL
+    wda_ok, _ = check_wda_status(wda_url, timeout=0.5)
+
     return {
         "python": sys.version.split()[0],
         "pillow": pillow_ver,
@@ -83,6 +90,9 @@ def _collect_env_state() -> dict[str, Any]:
         "emulator_path": emu_path or "",
         "kvm_ok": kvm_ok,
         "kvm_msg": kvm_msg,
+        "xcrun_path": xcrun_path or "",
+        "wda_url": wda_url,
+        "wda_ok": wda_ok,
         "api_keys": api_keys,
         "figma_token_env": bool(resolve_figma_token()),
         "detected_provider": detect_provider(),
@@ -91,44 +101,46 @@ def _collect_env_state() -> dict[str, Any]:
     }
 
 
-def _collect_devices() -> list[dict[str, Any]]:
-    adb_path = shutil.which("adb")
-    if not adb_path:
-        return []
-    try:
-        raw = AdbClient(adb_path=adb_path).list_devices()
-    except AdbError:
-        return []
-
+def _collect_devices(wda_url: str | None = None) -> list[dict[str, Any]]:
     devices: list[dict[str, Any]] = []
-    for serial, state in raw:
-        item: dict[str, Any] = {
-            "serial": serial,
-            "state": state,
-            "is_emulator": serial.startswith("emulator-"),
-            "model": "",
-            "manufacturer": "",
-            "android_version": "",
-            "abi": "",
-            "screen_size": None,
-            "density_dpi": None,
-        }
-        if state == "device":
-            try:
-                info = AdbClient(serial=serial, adb_path=adb_path).get_device_info()
-                item.update(
-                    {
-                        "model": info.model,
-                        "manufacturer": info.manufacturer,
-                        "android_version": info.android_version,
-                        "abi": info.abi,
-                        "screen_size": list(info.screen_size),
-                        "density_dpi": info.density_dpi,
-                    }
-                )
-            except Exception:
-                pass
-        devices.append(item)
+    adb_path = shutil.which("adb")
+    if adb_path:
+        try:
+            raw = AdbClient(adb_path=adb_path).list_devices()
+        except AdbError:
+            raw = []
+        for serial, state in raw:
+            item: dict[str, Any] = {
+                "serial": serial,
+                "state": state,
+                "platform": "android",
+                "is_emulator": serial.startswith("emulator-"),
+                "is_simulator": False,
+                "model": "",
+                "manufacturer": "",
+                "android_version": "",
+                "abi": "",
+                "screen_size": None,
+                "density_dpi": None,
+            }
+            if state == "device":
+                try:
+                    info = AdbClient(serial=serial, adb_path=adb_path).get_device_info()
+                    item.update(
+                        {
+                            "model": info.model,
+                            "manufacturer": info.manufacturer,
+                            "android_version": info.android_version,
+                            "abi": info.abi,
+                            "screen_size": list(info.screen_size),
+                            "density_dpi": info.density_dpi,
+                        }
+                    )
+                except Exception:
+                    pass
+            devices.append(item)
+
+    devices.extend(list_ios_devices(wda_url=wda_url))
     return devices
 
 
@@ -142,7 +154,17 @@ def _resolve_online_serial(adb_path: str, explicit_serial: str | None) -> str:
     raise AdbError("Chưa có thiết bị Android nào đang kết nối ở trạng thái device.")
 
 
-def _detect_current_app(serial: str | None = None) -> tuple[str, str]:
+def _detect_current_app(
+    serial: str | None = None,
+    *,
+    platform: str = "android",
+    wda_url: str = "",
+) -> tuple[str, str]:
+    if (platform or "android").strip().lower() == "ios":
+        client = IosClient(udid=serial, wda_url=wda_url or None)
+        pkg = client.get_current_package()
+        target = client.serial or f"wda@{client.wda_url}"
+        return (target, pkg)
     adb_path = shutil.which("adb")
     if not adb_path:
         raise AdbError("Không tìm thấy lệnh adb trong PATH.")
@@ -155,16 +177,24 @@ def _list_device_packages(
     serial: str | None = None,
     *,
     include_system: bool = False,
+    platform: str = "android",
+    wda_url: str = "",
 ) -> tuple[str, list[str], str]:
+    if (platform or "android").strip().lower() == "ios":
+        client = IosClient(udid=serial, wda_url=wda_url or None)
+        packages = client.list_installed_packages(third_party_only=not include_system)
+        current_pkg = client.get_current_package()
+        target = client.serial or f"wda@{client.wda_url}"
+        return (target, packages, current_pkg)
     adb_path = shutil.which("adb")
     if not adb_path:
         raise AdbError("Không tìm thấy lệnh adb trong PATH.")
     target_serial = _resolve_online_serial(adb_path, serial)
-    client = AdbClient(serial=target_serial, adb_path=adb_path)
-    packages = client.list_installed_packages(third_party_only=not include_system)
+    client_adb = AdbClient(serial=target_serial, adb_path=adb_path)
+    packages = client_adb.list_installed_packages(third_party_only=not include_system)
     current_pkg = ""
     try:
-        current_pkg = client.get_current_package()
+        current_pkg = client_adb.get_current_package()
     except AdbError:
         pass
     return (target_serial, packages, current_pkg)
@@ -224,15 +254,19 @@ def _list_presets() -> list[dict[str, str]]:
     return items
 
 
-def _sanitize_apk_filename(raw_name: str) -> str:
+def _sanitize_app_filename(raw_name: str) -> str:
     # Strictly drop any directory components or unsafe characters.
     base = Path(raw_name.replace("\\", "/")).name.strip()
     base = re.sub(r"[^A-Za-z0-9._-]", "_", base)
-    if not base.lower().endswith(".apk"):
-        raise ValueError("Chỉ chấp nhận file có đuôi .apk.")
-    if not _SAFE_APK_RE.match(base) or base.startswith("."):
-        raise ValueError(f"Tên file APK không hợp lệ: {raw_name!r}")
+    if not base.lower().endswith((".apk", ".ipa")):
+        raise ValueError("Chỉ chấp nhận file có đuôi .apk (Android) hoặc .ipa (iOS).")
+    if not _SAFE_APP_RE.match(base) or base.startswith("."):
+        raise ValueError(f"Tên file ứng dụng không hợp lệ: {raw_name!r}")
     return base
+
+
+def _sanitize_apk_filename(raw_name: str) -> str:
+    return _sanitize_app_filename(raw_name)
 
 
 def _parse_matrix_from_payload(raw_matrix: Any) -> list[TestProfile]:
@@ -558,14 +592,18 @@ class JobManager:
                 audits = analyzer.compare_with_figma(pairs, crop_top=crop_top, crop_bottom=crop_bottom)
             else:
                 def execute_device(serial: str | None):
-                    adb = AdbClient(serial=serial)
+                    if config.platform == "ios":
+                        device_client: Any = IosClient(udid=serial, wda_url=config.wda_url)
+                        self.append_log(f"Kết nối thiết bị iOS qua WebDriverAgent ({device_client.wda_url})...")
+                    else:
+                        device_client = AdbClient(serial=serial)
                     if config.apk_path and (not config.package or config.package == DEFAULT_PACKAGE):
-                        detected = adb.detect_package_from_apk(config.apk_path)
+                        detected = device_client.detect_package_from_apk(config.apk_path)
                         if detected:
                             config.package = detected
-                            self.append_log(f"Tự nhận package từ APK: {detected}")
+                            self.append_log(f"Tự nhận package/Bundle ID từ file app: {detected}")
                     agent = ExplorationAgent(
-                        adb,
+                        device_client,
                         vlm,
                         config,
                         stop_event=stop_event,
@@ -585,7 +623,7 @@ class JobManager:
                         exp = agent.run_explore()
                     return exp
 
-                if config.emulator.avd_name:
+                if config.platform != "ios" and config.emulator.avd_name:
                     self.append_log(f"Đang khởi động Android Emulator AVD '{config.emulator.avd_name}'...")
                     with EmulatorManager(config.emulator) as serial:
                         exploration = execute_device(serial)
@@ -692,7 +730,7 @@ def _render_ui_html(csrf_token: str) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Android Visual QA — Bảng điều khiển</title>
+<title>Mobile Visual QA (Android &amp; iOS) — Bảng điều khiển</title>
 <style>
   :root {{
     --bg: #f1f5f9;
@@ -770,7 +808,7 @@ def _render_ui_html(csrf_token: str) -> str:
 </head>
 <body>
 <div class="topbar">
-  <h1>Android Visual QA — Bảng điều khiển</h1>
+  <h1>Mobile Visual QA (Android &amp; iOS) — Bảng điều khiển</h1>
   <div class="env-pills" id="env-pills"><span class="pill">Đang kiểm tra môi trường...</span></div>
 </div>
 
@@ -786,13 +824,29 @@ def _render_ui_html(csrf_token: str) -> str:
 
     <div class="card" id="device-card">
       <h2>
-        <span>1. Thiết bị Android (tự nhận qua ADB)</span>
+        <span>1. Thiết bị Android / iOS (tự nhận qua ADB / WDA)</span>
         <button class="btn btn-sm" onclick="refreshDevices()">↻ Quét lại thiết bị</button>
       </h2>
+      <div class="grid-2" style="margin-bottom:8px;">
+        <div class="field" style="margin-bottom:0;">
+          <label>Nền tảng</label>
+          <select id="platform" onchange="onPlatformChange()">
+            <option value="android">Android (Điện thoại USB / Emulator — ADB)</option>
+            <option value="ios">iOS (iPhone thật / Simulator — WebDriverAgent)</option>
+          </select>
+        </div>
+        <div class="field hidden" id="wda-url-wrap" style="margin-bottom:0;">
+          <label>WebDriverAgent URL (mặc định máy Mac: http://127.0.0.1:8100)</label>
+          <input type="text" id="wda_url" value="http://127.0.0.1:8100" placeholder="http://127.0.0.1:8100">
+        </div>
+      </div>
+      <div id="ios-hint" class="hidden" style="font-size:12px;color:#1e40af;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:8px 10px;margin-bottom:10px;">
+        <strong>Lưu ý iOS:</strong> Cần máy Mac có Xcode &amp; <strong>WebDriverAgent (WDA)</strong> đang chạy trên iPhone / iOS Simulator (cổng <code>8100</code>). Có thể dùng ngay <code>audit</code> / <code>compare</code> / <code>figma-compare</code> cho ảnh iPhone trên Windows.
+      </div>
       <div class="device-list" id="device-list"><div style="color:var(--muted);font-size:13px;">Chưa quét thiết bị...</div></div>
       <div class="grid-2">
-        <div class="field"><label>Serial thủ công (nếu nhiều máy)</label><input type="text" id="serial" placeholder="Tự chọn máy đầu tiên"></div>
-        <div class="field"><label>AVD Emulator (chỉ điền nếu không cắm máy thật)</label><input type="text" id="avd" placeholder="Để trống nếu dùng điện thoại USB"></div>
+        <div class="field"><label>Serial ADB / UDID iOS (nếu nhiều máy)</label><input type="text" id="serial" placeholder="Tự chọn máy đầu tiên"></div>
+        <div class="field" id="avd-wrap"><label>AVD Emulator (chỉ Android, nếu không cắm máy thật)</label><input type="text" id="avd" placeholder="Để trống nếu dùng điện thoại USB"></div>
       </div>
     </div>
 
@@ -800,15 +854,15 @@ def _render_ui_html(csrf_token: str) -> str:
       <h2>2. Nguồn ứng dụng / ảnh kiểm tra</h2>
       <div id="apk-section">
         <div class="dropzone" id="apk-drop">
-          Kéo thả file <strong>.apk</strong> vào đây hoặc bấm để chọn (bỏ qua nếu app đã cài sẵn trên điện thoại)
-          <input type="file" id="apk-file" accept=".apk" style="display:none">
+          Kéo thả file <strong>.apk</strong> (Android) hoặc <strong>.ipa</strong> (iOS) vào đây — bỏ qua nếu app đã cài sẵn
+          <input type="file" id="apk-file" accept=".apk,.ipa" style="display:none">
         </div>
         <div class="field">
           <label style="display:flex;justify-content:space-between;align-items:center;">
-            <span>Đường dẫn APK (để trống nếu dùng app đã cài sẵn)</span>
-            <button type="button" class="chk-act" onclick="clearApkPath()">Xoá APK</button>
+            <span>Đường dẫn file app (.apk / .ipa / .app — để trống nếu dùng app đã cài sẵn)</span>
+            <button type="button" class="chk-act" onclick="clearApkPath()">Xoá file app</button>
           </label>
-          <input type="text" id="apk_path" placeholder="path/to/app.apk">
+          <input type="text" id="apk_path" placeholder="path/to/app.apk hoặc app.ipa">
         </div>
         <div class="btn-row" style="margin-bottom:8px;">
           <button type="button" class="btn btn-sm" onclick="detectCurrentApp()">📱 Lấy app đang mở</button>
@@ -819,12 +873,12 @@ def _render_ui_html(csrf_token: str) -> str:
           <span id="pkg-detect-status" style="font-size:12px;color:var(--muted);"></span>
         </div>
         <div class="field hidden" id="installed-pkg-wrap">
-          <input type="text" id="pkg-filter" placeholder="Gõ để lọc nhanh package (vd: shopee, bank, vn...)" oninput="renderInstalledPackageOptions()" style="margin-bottom:6px;">
+          <input type="text" id="pkg-filter" placeholder="Gõ để lọc nhanh package / Bundle ID..." oninput="renderInstalledPackageOptions()" style="margin-bottom:6px;">
           <select id="pkg-picker" onchange="pickInstalledPackage()"></select>
         </div>
         <div class="grid-2">
-          <div class="field"><label>Package name</label><input type="text" id="package" value="com.example.app"></div>
-          <div class="field"><label>Activity (tuỳ chọn)</label><input type="text" id="activity" placeholder="Tự mở bằng launcher"></div>
+          <div class="field"><label>Package name / Bundle ID</label><input type="text" id="package" value="com.example.app"></div>
+          <div class="field"><label>Activity (tuỳ chọn, chỉ Android)</label><input type="text" id="activity" placeholder="Tự mở bằng launcher"></div>
         </div>
       </div>
       <div class="field hidden" id="flow-section"><label>File recorded_flow.json</label><input type="text" id="flow_path" placeholder="output/.../recorded_flow.json"></div>
@@ -846,6 +900,10 @@ def _render_ui_html(csrf_token: str) -> str:
         <div class="grid-2">
           <div class="field"><label>Tỷ lệ cắt status bar trên</label><input type="number" id="crop_top" step="0.005" value="0.045" min="0" max="0.25"></div>
           <div class="field"><label>Tỷ lệ cắt thanh điều hướng dưới</label><input type="number" id="crop_bottom" step="0.005" value="0.035" min="0" max="0.25"></div>
+        </div>
+        <div class="btn-row" style="margin-bottom:8px;">
+          <button type="button" class="btn btn-sm" onclick="setFigmaCrop(0.045, 0.035)">Mẫu Android (4.5% / 3.5%)</button>
+          <button type="button" class="btn btn-sm" onclick="setFigmaCrop(0.058, 0.030)">Mẫu iOS / iPhone (5.8% / 3.0%)</button>
         </div>
       </div>
       <div class="field" id="baseline-opt-section"><label>Baseline Dir so sánh hồi quy (tuỳ chọn)</label><input type="text" id="baseline_dir" placeholder="Để trống nếu không so sánh bản cũ"></div>
@@ -1047,42 +1105,72 @@ function renderEnv(env) {{
     const fb = document.getElementById('figma-env-badge');
     if (fb) fb.textContent = '(đã có trong env)';
   }}
+  if (env.xcrun_path) pills.push(`<span class="pill ok">Xcode OK</span>`);
+  pills.push(`<span class="pill ${{env.wda_ok ? 'ok' : ''}}">iOS WDA ${{env.wda_ok ? 'OK' : 'OFF'}}</span>`);
   document.getElementById('env-pills').innerHTML = pills.join('');
+}}
+
+function onPlatformChange() {{
+  const isIos = document.getElementById('platform').value === 'ios';
+  document.getElementById('wda-url-wrap').classList.toggle('hidden', !isIos);
+  document.getElementById('ios-hint').classList.toggle('hidden', !isIos);
+  document.getElementById('avd-wrap').classList.toggle('hidden', isIos);
+  updateCliPreview();
+}}
+
+function setFigmaCrop(top, bottom) {{
+  document.getElementById('crop_top').value = top;
+  document.getElementById('crop_bottom').value = bottom;
+  updateCliPreview();
 }}
 
 function renderDevices(devices) {{
   const wrap = document.getElementById('device-list');
   if (!devices.length) {{
-    wrap.innerHTML = '<div style="color:var(--muted);font-size:13px;">Chưa phát hiện thiết bị ADB nào. Cắm điện thoại USB (bật USB Debugging) rồi bấm Quét lại.</div>';
+    wrap.innerHTML = '<div style="color:var(--muted);font-size:13px;">Chưa phát hiện thiết bị Android (ADB) hoặc iOS (Simulator / WDA) nào. Cắm điện thoại USB hoặc bật Simulator/WDA rồi bấm Quét lại.</div>';
     return;
   }}
   const currentSerial = document.getElementById('serial').value;
   wrap.innerHTML = devices.map((d, idx) => {{
     const active = currentSerial ? currentSerial === d.serial : idx === 0;
-    const label = d.model ? `${{d.manufacturer}} ${{d.model}}` : (d.is_emulator ? 'Android Emulator' : 'Android Device');
+    const plat = d.platform === 'ios' ? 'ios' : 'android';
+    const badge = plat === 'ios'
+      ? (d.is_simulator ? 'iOS Simulator' : 'iPhone USB')
+      : (d.is_emulator ? 'Android Emulator' : 'Android');
+    const osLabel = plat === 'ios' ? 'iOS' : 'Android';
+    const label = d.model ? `${{d.manufacturer}} ${{d.model}}` : badge;
     const size = d.screen_size ? `${{d.screen_size[0]}}×${{d.screen_size[1]}} @${{d.density_dpi || '?'}}dpi` : '';
-    return `<div class="device-card ${{active ? 'selected' : ''}}" onclick="selectDevice('${{d.serial}}')">
+    return `<div class="device-card ${{active ? 'selected' : ''}}" onclick="selectDevice('${{d.serial}}', '${{plat}}')">
       <input type="radio" name="dev_pick" ${{active ? 'checked' : ''}}>
       <div>
-        <strong>${{label}}</strong> <span style="color:var(--muted)">(${{d.serial}} · ${{d.state}})</span>
-        <div style="font-size:12px;color:var(--muted)">Android ${{d.android_version || '?'}} · ${{d.abi || '?'}} · ${{size}}</div>
+        <strong>${{label}}</strong> <span class="chk-tag" style="margin-left:4px;">${{badge}}</span>
+        <span style="color:var(--muted)">(${{d.serial}} · ${{d.state}})</span>
+        <div style="font-size:12px;color:var(--muted)">${{osLabel}} ${{d.android_version || '?'}} · ${{d.abi || '?'}} ${{size ? '· ' + size : ''}}</div>
       </div>
     </div>`;
   }}).join('');
-  if (!currentSerial && devices[0] && devices[0].state === 'device') {{
+  if (!currentSerial && devices[0] && (devices[0].state === 'device' || devices[0].state === 'Booted')) {{
     document.getElementById('serial').value = devices[0].serial;
+    document.getElementById('platform').value = devices[0].platform === 'ios' ? 'ios' : 'android';
+    onPlatformChange();
   }}
 }}
 
-function selectDevice(serial) {{
+function selectDevice(serial, platform) {{
   document.getElementById('serial').value = serial;
+  if (platform === 'ios' || platform === 'android') {{
+    document.getElementById('platform').value = platform;
+    onPlatformChange();
+  }}
   if (APP_STATE) renderDevices(APP_STATE.devices);
   updateCliPreview();
 }}
 
 async function refreshDevices() {{
   try {{
-    const data = await api('/api/devices');
+    const wda = document.getElementById('wda_url').value.trim();
+    const qs = wda ? ('?wda_url=' + encodeURIComponent(wda)) : '';
+    const data = await api('/api/devices' + qs);
     if (APP_STATE) APP_STATE.devices = data.devices;
     renderDevices(data.devices);
   }} catch (e) {{
@@ -1097,17 +1185,22 @@ function clearApkPath() {{
   document.getElementById('apk_path').value = '';
   const fi = document.getElementById('apk-file');
   if (fi) fi.value = '';
-  document.getElementById('apk-drop').innerHTML = 'Kéo thả file <strong>.apk</strong> vào đây hoặc bấm để chọn (bỏ qua nếu app đã cài sẵn trên điện thoại)';
+  document.getElementById('apk-drop').innerHTML = 'Kéo thả file <strong>.apk</strong> (Android) hoặc <strong>.ipa</strong> (iOS) vào đây — bỏ qua nếu app đã cài sẵn';
   updateCliPreview();
 }}
 
 async function detectCurrentApp() {{
   const statusEl = document.getElementById('pkg-detect-status');
   const serial = document.getElementById('serial').value.trim();
+  const platform = document.getElementById('platform').value;
+  const wdaUrl = document.getElementById('wda_url').value.trim();
   statusEl.textContent = 'Đang đọc app đang mở...';
   try {{
-    const q = serial ? ('?serial=' + encodeURIComponent(serial)) : '';
-    const data = await api('/api/device/current-app' + q);
+    const params = new URLSearchParams();
+    if (serial) params.set('serial', serial);
+    params.set('platform', platform);
+    if (platform === 'ios' && wdaUrl) params.set('wda_url', wdaUrl);
+    const data = await api('/api/device/current-app?' + params.toString());
     document.getElementById('package').value = data.package;
     document.getElementById('activity').value = '';
     clearApkPath();
@@ -1123,14 +1216,17 @@ async function detectCurrentApp() {{
 async function loadInstalledPackages() {{
   const statusEl = document.getElementById('pkg-detect-status');
   const serial = document.getElementById('serial').value.trim();
+  const platform = document.getElementById('platform').value;
+  const wdaUrl = document.getElementById('wda_url').value.trim();
   const incSys = document.getElementById('include-sys-pkgs').checked;
   statusEl.textContent = 'Đang quét danh sách app...';
   try {{
     const params = new URLSearchParams();
     if (serial) params.set('serial', serial);
     if (incSys) params.set('all', '1');
-    const qs = params.toString();
-    const data = await api('/api/device/packages' + (qs ? ('?' + qs) : ''));
+    params.set('platform', platform);
+    if (platform === 'ios' && wdaUrl) params.set('wda_url', wdaUrl);
+    const data = await api('/api/device/packages?' + params.toString());
     INSTALLED_PACKAGES = data.packages || [];
     CURRENT_DEVICE_PKG = data.current_package || '';
     document.getElementById('installed-pkg-wrap').classList.remove('hidden');
@@ -1312,6 +1408,8 @@ function gatherPayload() {{
   const checklists = [...document.querySelectorAll('.chk-chk:checked')].map(el => el.value);
   return {{
     mode: CURRENT_MODE,
+    platform: document.getElementById('platform').value,
+    wda_url: document.getElementById('wda_url').value.trim(),
     serial: document.getElementById('serial').value.trim(),
     avd: document.getElementById('avd').value.trim(),
     apk_path: document.getElementById('apk_path').value.trim(),
@@ -1357,10 +1455,17 @@ function updateCliPreview() {{
   const p = gatherPayload();
   const parts = ['python -m android_visual_qa', p.mode];
   if (p.mode === 'run' || p.mode === 'replay') {{
-    if (p.apk_path) parts.push('--apk', `"${{p.apk_path}}"`);
-    if (p.package) parts.push('--package', p.package);
+    if (p.platform === 'ios') {{
+      parts.push('--platform', 'ios');
+      if (p.wda_url) parts.push('--wda-url', p.wda_url);
+      if (p.apk_path) parts.push('--app', `"${{p.apk_path}}"`);
+      if (p.package) parts.push('--bundle-id', p.package);
+    }} else {{
+      if (p.apk_path) parts.push('--apk', `"${{p.apk_path}}"`);
+      if (p.package) parts.push('--package', p.package);
+      if (p.avd) parts.push('--avd', p.avd);
+    }}
     if (p.serial) parts.push('--serial', p.serial);
-    if (p.avd) parts.push('--avd', p.avd);
     const m = [...p.matrix, ...(p.custom_profile ? [p.custom_profile] : [])];
     if (m.length) parts.push('--matrix', m.join(','));
   }}
@@ -1546,6 +1651,10 @@ async function uploadApk(file) {{
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Upload lỗi');
     document.getElementById('apk_path').value = data.path;
+    if (data.platform === 'ios' || data.platform === 'android') {{
+      document.getElementById('platform').value = data.platform;
+      onPlatformChange();
+    }}
     if (data.detected_package) document.getElementById('package').value = data.detected_package;
     drop.textContent = `Đã chọn: ${{data.filename}} (${{(data.size_bytes / 1048576).toFixed(1)}} MB)`;
     updateCliPreview();
@@ -1559,6 +1668,7 @@ document.querySelectorAll('input,select,textarea').forEach(el => el.addEventList
 async function init() {{
   const data = await api('/api/state');
   APP_STATE = data;
+  if (data.env && data.env.wda_url) document.getElementById('wda_url').value = data.env.wda_url;
   renderEnv(data.env);
   renderDevices(data.devices);
   renderProfiles(data.profiles);
@@ -1567,6 +1677,7 @@ async function init() {{
   document.getElementById('mission').value = data.default_mission || '';
   document.getElementById('forbidden_labels').value = (data.default_forbidden || []).join(', ');
   onProviderChange();
+  onPlatformChange();
   loadHistory();
   if (data.job && data.job.status === 'running') {{
     setJobUi('running');
@@ -1701,12 +1812,19 @@ class WebUiServer:
                     )
                     return
                 if path == "/api/devices":
-                    self._send_json({"devices": _collect_devices()})
+                    wda_url = (qs.get("wda_url") or [""])[0].strip()
+                    self._send_json({"devices": _collect_devices(wda_url=wda_url or None)})
                     return
                 if path == "/api/device/current-app":
                     serial = (qs.get("serial") or [""])[0].strip()
+                    platform = (qs.get("platform") or ["android"])[0].strip().lower()
+                    wda_url = (qs.get("wda_url") or [""])[0].strip()
                     try:
-                        target_serial, pkg = _detect_current_app(serial or None)
+                        target_serial, pkg = _detect_current_app(
+                            serial or None,
+                            platform=platform,
+                            wda_url=wda_url,
+                        )
                     except AdbError as exc:
                         self._send_json({"error": str(exc)}, status=400)
                         return
@@ -1725,11 +1843,15 @@ class WebUiServer:
                     return
                 if path == "/api/device/packages":
                     serial = (qs.get("serial") or [""])[0].strip()
+                    platform = (qs.get("platform") or ["android"])[0].strip().lower()
+                    wda_url = (qs.get("wda_url") or [""])[0].strip()
                     include_sys = (qs.get("all") or ["0"])[0].strip().lower() in ("1", "true", "yes")
                     try:
                         target_serial, packages, current_pkg = _list_device_packages(
                             serial or None,
                             include_system=include_sys,
+                            platform=platform,
+                            wda_url=wda_url,
                         )
                     except AdbError as exc:
                         self._send_json({"error": str(exc)}, status=400)
@@ -1819,10 +1941,10 @@ class WebUiServer:
                 try:
                     if path == "/api/upload-apk":
                         raw_name = self.headers.get("X-Filename", "")
-                        safe_name = _sanitize_apk_filename(raw_name)
+                        safe_name = _sanitize_app_filename(raw_name)
                         length = int(self.headers.get("Content-Length") or 0)
                         if length <= 0 or length > _MAX_UPLOAD_BYTES:
-                            self._send_json({"error": "Kích thước file APK không hợp lệ."}, status=400)
+                            self._send_json({"error": "Kích thước file ứng dụng không hợp lệ."}, status=400)
                             return
                         upload_dir = outer.base_output_dir / "_uploads"
                         upload_dir.mkdir(parents=True, exist_ok=True)
@@ -1836,13 +1958,19 @@ class WebUiServer:
                                     break
                                 fh.write(chunk)
                                 remaining -= len(chunk)
-                        detected = AdbClient().detect_package_from_apk(dest)
+                        is_ios_app = safe_name.lower().endswith(".ipa")
+                        detected = (
+                            detect_bundle_id_from_app(dest)
+                            if is_ios_app
+                            else AdbClient().detect_package_from_apk(dest)
+                        )
                         self._send_json(
                             {
                                 "path": str(dest),
                                 "filename": safe_name,
                                 "size_bytes": dest.stat().st_size,
                                 "detected_package": detected or "",
+                                "platform": "ios" if is_ios_app else "android",
                             }
                         )
                         return

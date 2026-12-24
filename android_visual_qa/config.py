@@ -86,6 +86,8 @@ PROVIDER_ENV_VARS: dict[str, tuple[str, ...]] = {
 }
 
 SUPPORTED_PROVIDERS = ("gemini", "claude", "openai", "mock")
+PLATFORM_CHOICES = ("android", "ios")
+DEFAULT_WDA_URL = "http://127.0.0.1:8100"
 STRATEGY_CHOICES = ("breadth", "deep", "chaos", "guided")
 FAIL_ON_CHOICES = ("none", "critical", "high", "medium", "low")
 
@@ -373,6 +375,8 @@ class RunConfig:
     package: str = DEFAULT_PACKAGE
     activity: str = DEFAULT_ACTIVITY
     serial: str | None = None
+    platform: str = "android"
+    wda_url: str = ""
     output_dir: Path = field(default_factory=lambda: Path("output/latest"))
     max_steps: int = 15
     step_delay_sec: float = 1.2
@@ -415,6 +419,8 @@ class RunConfig:
             "package": self.package,
             "activity": self.activity,
             "serial": self.serial,
+            "platform": self.platform,
+            "wda_url": self.wda_url,
             "output_dir": str(self.output_dir),
             "max_steps": self.max_steps,
             "step_delay_sec": self.step_delay_sec,

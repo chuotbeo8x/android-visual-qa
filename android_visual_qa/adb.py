@@ -50,9 +50,15 @@ class DeviceInfo:
     abi: str = ""
     screen_size: tuple[int, int] = (1080, 2400)
     density_dpi: int = 420
+    platform: str = "android"
+
+    @property
+    def os_label(self) -> str:
+        return "iOS" if self.platform == "ios" else "Android"
 
     def to_dict(self) -> dict[str, object]:
         return {
+            "platform": self.platform,
             "serial": self.serial,
             "model": self.model,
             "manufacturer": self.manufacturer,

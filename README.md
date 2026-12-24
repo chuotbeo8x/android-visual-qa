@@ -132,6 +132,27 @@ python3 -m android_visual_qa figma-compare \
   --provider gemini
 ```
 
+### 6. Kiểm thử app iOS trên macOS (iOS Simulator & iPhone thật)
+Cần chạy trên **macOS có Xcode** và bật **WebDriverAgent (WDA)** (cổng mặc định `http://127.0.0.1:8100`):
+- Dùng bản build đóng gói sẵn **`MobileVisualQA-macOS.zip`** từ GitHub Actions ([`.github/workflows/build-macos.yml`](.github/workflows/build-macos.yml)) hoặc nháy đúp [`Start-Visual-QA.command`](Start-Visual-QA.command).
+- Nếu macOS Gatekeeper cảnh báo file chưa ký Developer ID:
+  ```bash
+  xattr -cr ./MobileVisualQA && chmod +x ./MobileVisualQA
+  ```
+- Ví dụ chạy CLI cho iOS:
+  ```bash
+  python3 -m android_visual_qa doctor
+  python3 -m android_visual_qa run \
+    --platform ios \
+    --wda-url http://127.0.0.1:8100 \
+    --bundle-id com.example.myapp \
+    --matrix light,dark,large-font \
+    --provider gemini
+  # Hoặc cài file .app / .ipa trước khi test:
+  python3 -m android_visual_qa run --platform ios --app path/to/MyApp.app --bundle-id com.example.myapp
+  ```
+- **Lưu ý Windows**: bạn vẫn dùng được 3 chế độ `audit`, `compare`, `figma-compare` cho ảnh chụp màn hình iPhone (chọn nút *Mẫu iOS / iPhone 5.8% / 3.0%* để tự cắt Dynamic Island & Home Indicator).
+
 ## Lưu ý ABI cho Emulator
 Emulator Linux/CI KVM thường chạy `x86_64`, còn điện thoại thật chạy `arm64-v8a`. Nếu gặp `INSTALL_FAILED_NO_MATCHING_ABIS` với app Flutter, build bản debug cho emulator bằng:
 ```bash
