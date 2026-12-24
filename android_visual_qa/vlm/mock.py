@@ -66,7 +66,7 @@ class MockVlmClient(VlmClient):
                         "description": (
                             "Phần tử tiêu đề giả định hơi sát mép phải trên màn hình nhỏ (dữ liệu từ provider=mock)."
                         ),
-                        "suggestion": "Cho phép xuống dòng hoặc rút gọn nhãn bằng hubButtonLabel.",
+                        "suggestion": "Cho phép xuống dòng hoặc rút gọn nhãn nút cho vừa màn hình nhỏ.",
                         "bbox": [120, 80, 230, 920],
                     },
                     {
@@ -74,7 +74,7 @@ class MockVlmClient(VlmClient):
                         "category": "spacing",
                         "title": "Mẫu góp ý khoảng cách mô phỏng",
                         "description": "Khoảng cách giữa hai thẻ dưới hơi khác nhau (dữ liệu kiểm thử).",
-                        "suggestion": "Dùng HubSpacing.sm / HubSpacing.md đồng nhất.",
+                        "suggestion": "Chuẩn hoá khoảng cách (spacing/padding) giữa các thẻ theo cùng hệ lưới.",
                         "bbox": [480, 60, 620, 940],
                     },
                 ],

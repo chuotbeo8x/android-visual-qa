@@ -103,8 +103,8 @@ class TestAgentAndQa(unittest.TestCase):
         adb = _FakeAdb(
             [
                 ("com.android.permissioncontroller", perm_xml, (240, 240, 240)),
-                ("com.giaky.familyhub", welcome_xml, (255, 255, 255)),
-                ("com.giaky.familyhub", home_xml, (230, 245, 255)),
+                ("com.example.app", welcome_xml, (255, 255, 255)),
+                ("com.example.app", home_xml, (230, 245, 255)),
             ]
         )
         vlm = MockVlmClient()
@@ -154,7 +154,7 @@ class TestAgentAndQa(unittest.TestCase):
     def test_stuck_recovery_and_stale_stop(self) -> None:
         same_xml = """<hierarchy><node class="android.view.View" content-desc="Static" bounds="[20,80][200,140]" clickable="true" /></hierarchy>"""
         # Never advances screen even when tapped.
-        adb = _FakeAdb([("com.giaky.familyhub", same_xml, (250, 250, 250))])
+        adb = _FakeAdb([("com.example.app", same_xml, (250, 250, 250))])
         adb.tap = lambda x, y: None  # type: ignore[method-assign]
         adb.scroll = lambda d, w, h: (180, 500, 180, 160)  # type: ignore[method-assign]
         adb.keyevent = lambda k: None  # type: ignore[method-assign]
@@ -185,7 +185,7 @@ class TestAgentAndQa(unittest.TestCase):
         danger_xml = """<hierarchy>
           <node class="android.widget.Button" text="Xoá tài khoản" bounds="[20,100][300,180]" clickable="true" />
         </hierarchy>"""
-        adb = _FakeAdb([("com.giaky.familyhub", danger_xml, (255, 255, 255))])
+        adb = _FakeAdb([("com.example.app", danger_xml, (255, 255, 255))])
         tapped: list[tuple[int, int]] = []
         adb.tap = lambda x, y: tapped.append((x, y))  # type: ignore[method-assign]
         adb.set_orientation = lambda o: None  # type: ignore[attr-defined]

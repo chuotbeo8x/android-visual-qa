@@ -95,14 +95,14 @@ class TestAdbClient(unittest.TestCase):
     def test_parse_logcat_issues(self) -> None:
         sample = """
 12-23 10:00:01.000  1234  1234 E AndroidRuntime: FATAL EXCEPTION: main
-12-23 10:00:01.001  1234  1234 E AndroidRuntime: Process: com.giaky.familyhub, PID: 1234
+12-23 10:00:01.001  1234  1234 E AndroidRuntime: Process: com.example.app, PID: 1234
 12-23 10:00:01.002  1234  1234 E AndroidRuntime: java.lang.NullPointerException: boom
-12-23 10:00:05.000   555   555 E ActivityManager: ANR in com.giaky.familyhub (.MainActivity)
+12-23 10:00:05.000   555   555 E ActivityManager: ANR in com.example.app (.MainActivity)
 12-23 10:00:06.000  1234  1234 I flutter : A RenderFlex overflowed by 42 pixels on the right.
 12-23 10:00:07.000  1234  1234 I flutter : ══╡ EXCEPTION CAUGHT BY WIDGETS LIBRARY ╞══
 12-23 10:00:07.001  1234  1234 I flutter : Null check operator used on a null value
 """
-        findings = parse_logcat_issues(sample, package="com.giaky.familyhub")
+        findings = parse_logcat_issues(sample, package="com.example.app")
         kinds = [f.kind for f in findings]
         self.assertIn("crash", kinds)
         self.assertIn("anr", kinds)

@@ -256,6 +256,118 @@ class TestLandscapeAndWebUi(unittest.TestCase):
             finally:
                 server.shutdown()
 
+    def test_web_ui_checklist_crud_and_override(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            shots = tmp_path / "shots"
+            shots.mkdir()
+            Image.new("RGB", (360, 640), (245, 245, 245)).save(shots / "01_home.png")
+            custom_dir = tmp_path / "custom_checklists"
+
+            server = WebUiServer(
+                host="127.0.0.1",
+                port=0,
+                base_output_dir=tmp_path / "out",
+                custom_checklists_dir=custom_dir,
+            )
+            url = server.start_in_background()
+            try:
+                def post_json(endpoint: str, body: dict) -> tuple[int, dict]:
+                    req = urllib.request.Request(
+                        f"{url}{endpoint}",
+                        data=json.dumps(body).encode("utf-8"),
+                        headers={
+                            "X-VQA-Token": server.csrf_token,
+                            "Content-Type": "application/json",
+                        },
+                        method="POST",
+                    )
+                    try:
+                        with urllib.request.urlopen(req) as resp:
+                            return (resp.status, json.loads(resp.read().decode("utf-8")))
+                    except urllib.error.HTTPError as err:
+                        return (err.code, json.loads(err.read().decode("utf-8")))
+
+                # 1. Create custom checklist
+                status, created = post_json(
+                    "/api/checklists",
+                    {"filename": "shop_rules", "content": "# Shop\n- Giá tiền rõ ràng.\n"},
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(created["filename"], "shop_rules.md")
+                self.assertEqual(created["source"], "custom")
+                self.assertTrue((custom_dir / "shop_rules.md").exists())
+
+                # 2. Fetch custom checklist via API
+                with urllib.request.urlopen(f"{url}/api/checklist?name=shop_rules.md") as resp:
+                    fetched = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(fetched["source"], "custom")
+                    self.assertIn("Giá tiền rõ ràng", fetched["content"])
+
+                # 3. Verify GET /api/checklists lists it
+                with urllib.request.urlopen(f"{url}/api/checklists") as resp:
+                    listing = json.loads(resp.read().decode("utf-8"))["items"]
+                    by_name = {it["filename"]: it for it in listing}
+                    self.assertEqual(by_name["shop_rules.md"]["source"], "custom")
+
+                # 4. Path traversal rejected
+                for bad_name in ("../evil.md", "sub/a.md", "..\\evil.md"):
+                    st_bad, _ = post_json(
+                        "/api/checklists",
+                        {"filename": bad_name, "content": "# Bad"},
+                    )
+                    self.assertEqual(st_bad, 400)
+
+                # 5. Built-in cannot be permanently deleted when not overridden
+                st_del_builtin, _ = post_json("/api/checklists/delete", {"filename": "default.md"})
+                self.assertEqual(st_del_builtin, 400)
+
+                # 6. Edit (override) built-in default.md, then revert it
+                st_ovr, ovr = post_json(
+                    "/api/checklists",
+                    {"filename": "default.md", "content": "# Override default\n- Custom rule"},
+                )
+                self.assertEqual(st_ovr, 200)
+                self.assertEqual(ovr["source"], "overridden")
+
+                st_rev, rev = post_json("/api/checklists/delete", {"filename": "default.md"})
+                self.assertEqual(st_rev, 200)
+                self.assertTrue(rev["deleted"])
+                self.assertTrue(rev["reverted_to_builtin"])
+                by_name_after = {it["filename"]: it for it in rev["items"]}
+                self.assertEqual(by_name_after["default.md"]["source"], "builtin")
+
+                # 7. Run mock audit using the custom checklist and extra_checklist_rules
+                st_run, _ = post_json(
+                    "/api/run",
+                    {
+                        "mode": "audit",
+                        "screenshots_dir": str(shots),
+                        "provider": "mock",
+                        "checklists": ["custom_checklists/shop_rules.md"],
+                        "extra_checklist_rules": "- Check button contrast",
+                        "fail_on": "none",
+                    },
+                )
+                self.assertEqual(st_run, 200)
+                job = {}
+                for _ in range(40):
+                    with urllib.request.urlopen(f"{url}/api/job?since=0") as resp:
+                        job = json.loads(resp.read().decode("utf-8"))
+                    if job["status"] != "running":
+                        break
+                    time.sleep(0.1)
+                self.assertEqual(job["status"], "completed")
+
+                # 8. Delete custom checklist
+                st_del, deleted = post_json("/api/checklists/delete", {"filename": "shop_rules.md"})
+                self.assertEqual(st_del, 200)
+                self.assertTrue(deleted["deleted"])
+                self.assertFalse(deleted["reverted_to_builtin"])
+                self.assertNotIn("shop_rules.md", [it["filename"] for it in deleted["items"]])
+            finally:
+                server.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

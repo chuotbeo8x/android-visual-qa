@@ -39,6 +39,8 @@ from .config import (
     VlmConfig,
     detect_provider,
     parse_profile_spec,
+    resolve_checklist_path,
+    resolve_custom_checklists_dir,
     resolve_writable_root,
 )
 from .detectors import DetectorConfig
@@ -50,7 +52,9 @@ from .vlm import create_vlm_client
 
 _SAFE_APK_RE = re.compile(r"^[A-Za-z0-9._-]+\.apk$")
 _SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_SAFE_CHECKLIST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.md$")
 _MAX_UPLOAD_BYTES = 500 * 1024 * 1024  # 500 MB
+_MAX_CHECKLIST_BYTES = 200 * 1024  # 200 KB
 
 
 def _collect_env_state() -> dict[str, Any]:
@@ -128,11 +132,48 @@ def _collect_devices() -> list[dict[str, Any]]:
     return devices
 
 
-def _list_checklists() -> list[dict[str, str]]:
-    items: list[dict[str, str]] = []
+def _sanitize_checklist_filename(raw_name: str) -> str:
+    raw = (raw_name or "").strip()
+    if not raw:
+        raise ValueError("Tên file checklist không được để trống.")
+    if "/" in raw or "\\" in raw or "\x00" in raw or ".." in raw:
+        raise ValueError(f"Tên file checklist không hợp lệ (không được chứa đường dẫn): {raw_name!r}")
+    if not raw.lower().endswith(".md"):
+        raw = f"{raw}.md"
+    if not _SAFE_CHECKLIST_RE.match(raw):
+        raise ValueError(
+            "Tên file checklist chỉ được dùng chữ cái không dấu, số, '.', '_', '-' và kết thúc bằng .md."
+        )
+    return raw
+
+
+def _list_checklists(custom_dir: Path | None = None) -> list[dict[str, Any]]:
+    cdir = Path(custom_dir) if custom_dir is not None else resolve_custom_checklists_dir()
+    builtin_names: set[str] = set()
+    custom_names: set[str] = set()
     if CHECKLISTS_DIR.exists():
-        for p in sorted(CHECKLISTS_DIR.glob("*.md")):
-            items.append({"name": p.stem, "path": f"checklists/{p.name}", "filename": p.name})
+        builtin_names = {p.name for p in CHECKLISTS_DIR.glob("*.md")}
+    if cdir.exists():
+        custom_names = {p.name for p in cdir.glob("*.md")}
+
+    all_names = sorted(builtin_names | custom_names, key=lambda n: (0 if n == "default.md" else 1, n.lower()))
+    items: list[dict[str, Any]] = []
+    for fname in all_names:
+        is_builtin = fname in builtin_names
+        is_custom = fname in custom_names
+        overridden = is_builtin and is_custom
+        source = "overridden" if overridden else ("custom" if is_custom else "builtin")
+        rel_path = f"custom_checklists/{fname}" if is_custom else f"checklists/{fname}"
+        items.append(
+            {
+                "name": Path(fname).stem,
+                "path": rel_path,
+                "filename": fname,
+                "builtin": is_builtin,
+                "overridden": overridden,
+                "source": source,
+            }
+        )
     return items
 
 
@@ -180,20 +221,14 @@ def _parse_matrix_from_payload(raw_matrix: Any) -> list[TestProfile]:
     return [parse_profile_spec(spec) for spec in merged]
 
 
-def _resolve_checklist_path(raw: str) -> Path:
-    p = Path(raw)
-    if p.is_absolute() and p.exists():
-        return p
-    for base in (resolve_writable_root(), TOOL_ROOT):
-        cand = base / raw
-        if cand.exists():
-            return cand
-    return TOOL_ROOT / raw
+def _resolve_checklist_path(raw: str, custom_dir: Path | None = None) -> Path:
+    return resolve_checklist_path(raw, custom_dir=custom_dir)
 
 
 def _build_run_config_from_payload(
     payload: dict[str, Any],
     run_output_dir: Path,
+    custom_checklists_dir: Path | None = None,
 ) -> tuple[RunConfig, str, bool]:
     mode = str(payload.get("mode") or "run").strip().lower()
     if mode not in ("run", "replay", "audit", "compare", "figma-compare"):
@@ -214,12 +249,14 @@ def _build_run_config_from_payload(
 
     raw_checklists = payload.get("checklists") or []
     default_chk = (
-        TOOL_ROOT / "checklists" / "figma_fidelity.md"
-        if mode == "figma-compare" and (TOOL_ROOT / "checklists" / "figma_fidelity.md").exists()
-        else DEFAULT_CHECKLIST_PATH
+        resolve_checklist_path("checklists/figma_fidelity.md", custom_dir=custom_checklists_dir)
+        if mode == "figma-compare" and (CHECKLISTS_DIR / "figma_fidelity.md").exists()
+        else resolve_checklist_path("checklists/default.md", custom_dir=custom_checklists_dir)
     )
     checklist_paths = [
-        _resolve_checklist_path(str(c)) for c in raw_checklists if str(c).strip()
+        _resolve_checklist_path(str(c), custom_dir=custom_checklists_dir)
+        for c in raw_checklists
+        if str(c).strip()
     ] or [default_chk]
 
     matrix_profiles = _parse_matrix_from_payload(payload.get("matrix"))
@@ -275,6 +312,7 @@ def _build_run_config_from_payload(
         mission=str(payload.get("mission") or DEFAULT_MISSION).strip() or DEFAULT_MISSION,
         checklist_path=checklist_paths[0],
         checklist_paths=checklist_paths,
+        extra_checklist_rules=str(payload.get("extra_checklist_rules") or "").strip(),
         test_dark_mode=bool(payload.get("test_dark_mode", False)),
         wm_size=wm_size_val,
         density=int(density_val) if str(density_val or "").strip() else None,
@@ -305,9 +343,14 @@ def _build_run_config_from_payload(
 class JobManager:
     """Manages a single active background Visual QA run with live log streaming."""
 
-    def __init__(self, base_output_dir: Path) -> None:
+    def __init__(self, base_output_dir: Path, custom_checklists_dir: Path | None = None) -> None:
         self.base_output_dir = Path(base_output_dir)
         self.base_output_dir.mkdir(parents=True, exist_ok=True)
+        self.custom_checklists_dir = (
+            Path(custom_checklists_dir).resolve()
+            if custom_checklists_dir is not None
+            else resolve_custom_checklists_dir().resolve()
+        )
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
@@ -377,7 +420,11 @@ class JobManager:
             run_folder = f"{mode}_{stamp}"
             run_dir = self.base_output_dir / run_folder
             run_dir.mkdir(parents=True, exist_ok=True)
-            cfg, mode, no_vlm = _build_run_config_from_payload(payload, run_dir)
+            cfg, mode, no_vlm = _build_run_config_from_payload(
+                payload,
+                run_dir,
+                custom_checklists_dir=self.custom_checklists_dir,
+            )
 
             job_id = secrets.token_hex(6)
             self._stop_event = threading.Event()
@@ -655,6 +702,11 @@ def _render_ui_html(csrf_token: str) -> str:
   .chk-chip {{ display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; cursor: pointer; font-size: 12px; background: #f8fafc; user-select: none; }}
   .chk-chip input {{ margin: 0; }}
   .chk-chip small {{ color: var(--muted); }}
+  .chk-tag {{ font-size: 10px; padding: 1px 6px; border-radius: 999px; background: #dbeafe; color: #1e40af; font-weight: 600; }}
+  .chk-tag.overridden {{ background: #fef3c7; color: #92400e; }}
+  .chk-act {{ font-size: 11px; color: var(--primary); text-decoration: none; cursor: pointer; background: none; border: none; padding: 0; font-weight: 600; }}
+  .chk-act.del {{ color: var(--danger); }}
+  .modal-editor-textarea {{ min-height: 300px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; line-height: 1.5; }}
   .btn {{ border: 1px solid var(--border); background: #fff; color: var(--text); padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }}
   .btn:hover {{ background: #f8fafc; }}
   .btn-sm {{ padding: 4px 10px; font-size: 12px; }}
@@ -778,8 +830,15 @@ def _render_ui_html(csrf_token: str) -> str:
     </div>
 
     <div class="card">
-      <h2>5. Checklist kiểm tra giao diện</h2>
+      <h2>
+        <span>5. Checklist kiểm tra giao diện</span>
+        <button class="btn btn-sm" onclick="openChecklistEditor(null)">+ Thêm checklist mới</button>
+      </h2>
       <div class="chip-grid" id="checklist-grid"></div>
+      <div class="field" style="margin-top:10px;margin-bottom:0;">
+        <label>Quy tắc bổ sung nhanh (tuỳ chọn — áp dụng riêng cho lần chạy này, không cần tạo file)</label>
+        <textarea id="extra_checklist_rules" placeholder="VD: Kiểm tra nút Thanh toán luôn hiển thị rõ trên mọi màn hình&#10;Đảm bảo không có chữ tiếng Anh sót lại ở trang chủ"></textarea>
+      </div>
     </div>
 
     <div class="card" id="strategy-card">
@@ -829,7 +888,7 @@ def _render_ui_html(csrf_token: str) -> str:
         <span class="status-badge" id="job-status">IDLE</span>
       </h2>
       <div class="btn-row" style="margin-bottom:10px;">
-        <button class="btn btn-sm" onclick="loadPreset('family_hub')">Nạp mẫu Gia Ký</button>
+        <button class="btn btn-sm" onclick="loadPreset('standard')">Nạp mẫu Cơ bản</button>
         <button class="btn btn-sm" onclick="loadPreset('full_matrix')">Nạp mẫu Full Matrix</button>
         <button class="btn btn-sm" onclick="saveConfig()">Lưu JSON</button>
       </div>
@@ -861,11 +920,26 @@ def _render_ui_html(csrf_token: str) -> str:
 
 <div class="modal hidden" id="chk-modal" onclick="if(event.target===this)this.classList.add('hidden')">
   <div class="modal-box">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
       <strong id="chk-modal-title">Checklist</strong>
       <button class="btn btn-sm" onclick="document.getElementById('chk-modal').classList.add('hidden')">Đóng</button>
     </div>
-    <pre id="chk-modal-body"></pre>
+    <div class="field">
+      <label>Tên file checklist (chữ không dấu, số, _, -, kết thúc .md)</label>
+      <input type="text" id="chk-edit-name" placeholder="vd: my_app_rules.md">
+      <div id="chk-edit-hint" style="font-size:11px;color:var(--muted);margin-top:4px;"></div>
+    </div>
+    <div class="field">
+      <label>Nội dung Markdown</label>
+      <textarea id="chk-edit-body" class="modal-editor-textarea" placeholder="# Checklist kiểm tra giao diện&#10;&#10;- Quy tắc 1..."></textarea>
+    </div>
+    <div class="btn-row" style="justify-content:space-between;">
+      <button class="btn btn-danger btn-sm hidden" id="chk-btn-delete" onclick="deleteEditingChecklist()">Xoá checklist</button>
+      <div class="btn-row" style="margin-left:auto;">
+        <button class="btn btn-sm" onclick="document.getElementById('chk-modal').classList.add('hidden')">Huỷ</button>
+        <button class="btn btn-primary btn-sm" onclick="saveChecklistEditor()">Lưu checklist</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -981,24 +1055,121 @@ function renderProfiles(profiles) {{
     </label>`).join('');
 }}
 
-function renderChecklists(checklists) {{
+let EDITING_CHK_SOURCE = '';
+
+function renderChecklists(checklists, preserveSelected = false) {{
   const grid = document.getElementById('checklist-grid');
-  grid.innerHTML = checklists.map(c => `
-    <span class="chk-chip">
-      <input type="checkbox" class="chk-chk" value="${{c.path}}" ${{c.name === 'default' ? 'checked' : ''}} onchange="updateCliPreview()">
-      <span>${{c.filename}}</span>
-      <a href="#" onclick="event.preventDefault();previewChecklist('${{c.path}}','${{c.filename}}')" style="font-size:11px;color:var(--primary)">xem</a>
-    </span>`).join('');
+  const prev = new Set();
+  if (preserveSelected) {{
+    document.querySelectorAll('.chk-chk:checked').forEach(el => prev.add(el.dataset.filename));
+  }}
+  grid.innerHTML = checklists.map(c => {{
+    const checked = preserveSelected ? prev.has(c.filename) : (c.name === 'default');
+    const tag = c.source === 'custom'
+      ? '<span class="chk-tag">tuỳ chỉnh</span>'
+      : (c.source === 'overridden' ? '<span class="chk-tag overridden">đã sửa</span>' : '');
+    const rmBtn = c.source === 'custom'
+      ? `<button type="button" class="chk-act del" onclick="deleteChecklist('${{c.filename}}', false)">xoá</button>`
+      : (c.source === 'overridden'
+        ? `<button type="button" class="chk-act del" onclick="deleteChecklist('${{c.filename}}', true)">khôi phục</button>`
+        : '');
+    return `<span class="chk-chip">
+      <input type="checkbox" class="chk-chk" data-filename="${{c.filename}}" value="${{c.path}}" ${{checked ? 'checked' : ''}} onchange="updateCliPreview()">
+      <span>${{c.filename}}</span>${{tag}}
+      <button type="button" class="chk-act" onclick="openChecklistEditor('${{c.filename}}')">sửa</button>
+      ${{rmBtn}}
+    </span>`;
+  }}).join('');
 }}
 
-async function previewChecklist(path, name) {{
+async function openChecklistEditor(filename) {{
+  const titleEl = document.getElementById('chk-modal-title');
+  const nameEl = document.getElementById('chk-edit-name');
+  const bodyEl = document.getElementById('chk-edit-body');
+  const hintEl = document.getElementById('chk-edit-hint');
+  const delBtn = document.getElementById('chk-btn-delete');
+  if (!filename) {{
+    EDITING_CHK_SOURCE = 'new';
+    titleEl.textContent = 'Thêm checklist mới';
+    nameEl.value = '';
+    nameEl.readOnly = false;
+    bodyEl.value = '# Checklist kiểm tra giao diện\\n\\n- Kiểm tra tràn chữ, cắt chữ (...), đè chữ.\\n- Kiểm tra nút bấm rõ ràng, không bị thanh điều hướng che.\\n';
+    hintEl.textContent = 'File mới sẽ được lưu vào thư mục custom_checklists/ (an toàn cả trên bản Windows .exe).';
+    delBtn.classList.add('hidden');
+    document.getElementById('chk-modal').classList.remove('hidden');
+    return;
+  }}
   try {{
-    const data = await api('/api/checklist?path=' + encodeURIComponent(path));
-    document.getElementById('chk-modal-title').textContent = name;
-    document.getElementById('chk-modal-body').textContent = data.content;
+    const data = await api('/api/checklist?name=' + encodeURIComponent(filename));
+    EDITING_CHK_SOURCE = data.source || 'builtin';
+    titleEl.textContent = 'Sửa checklist: ' + data.filename;
+    nameEl.value = data.filename;
+    nameEl.readOnly = true;
+    bodyEl.value = data.content;
+    if (data.source === 'builtin') {{
+      hintEl.textContent = 'Đây là checklist mặc định. Khi lưu, bản tuỳ chỉnh sẽ được ghi riêng vào custom_checklists/ (có thể khôi phục gốc bất cứ lúc nào).';
+      delBtn.classList.add('hidden');
+    }} else if (data.source === 'overridden') {{
+      hintEl.textContent = 'Bạn đang sửa bản ghi đè của checklist mặc định trong custom_checklists/.';
+      delBtn.textContent = 'Khôi phục bản gốc';
+      delBtn.classList.remove('hidden');
+    }} else {{
+      hintEl.textContent = 'Checklist tuỳ chỉnh lưu trong custom_checklists/.';
+      delBtn.textContent = 'Xoá checklist';
+      delBtn.classList.remove('hidden');
+    }}
     document.getElementById('chk-modal').classList.remove('hidden');
   }} catch (e) {{
     alert('Không mở được checklist: ' + e.message);
+  }}
+}}
+
+async function saveChecklistEditor() {{
+  const filename = document.getElementById('chk-edit-name').value.trim();
+  const content = document.getElementById('chk-edit-body').value;
+  if (!filename) {{ alert('Vui lòng nhập tên file checklist.'); return; }}
+  if (!content.trim()) {{ alert('Nội dung checklist không được để trống.'); return; }}
+  try {{
+    const res = await api('/api/checklists', {{
+      method: 'POST',
+      headers: {{ 'Content-Type': 'application/json' }},
+      body: JSON.stringify({{ filename, content }})
+    }});
+    if (APP_STATE) APP_STATE.checklists = res.items;
+    renderChecklists(res.items, true);
+    const savedChk = document.querySelector(`.chk-chk[data-filename="${{res.filename}}"]`);
+    if (savedChk && EDITING_CHK_SOURCE === 'new') savedChk.checked = true;
+    document.getElementById('chk-modal').classList.add('hidden');
+    updateCliPreview();
+  }} catch (e) {{
+    alert('Không lưu được checklist: ' + e.message);
+  }}
+}}
+
+async function deleteEditingChecklist() {{
+  const filename = document.getElementById('chk-edit-name').value.trim();
+  const ok = await deleteChecklist(filename, EDITING_CHK_SOURCE === 'overridden');
+  if (ok) document.getElementById('chk-modal').classList.add('hidden');
+}}
+
+async function deleteChecklist(filename, isRevert) {{
+  const msg = isRevert
+    ? `Khôi phục checklist "${{filename}}" về nội dung mặc định?`
+    : `Xoá hẳn checklist tuỳ chỉnh "${{filename}}"?`;
+  if (!confirm(msg)) return false;
+  try {{
+    const res = await api('/api/checklists/delete', {{
+      method: 'POST',
+      headers: {{ 'Content-Type': 'application/json' }},
+      body: JSON.stringify({{ filename }})
+    }});
+    if (APP_STATE) APP_STATE.checklists = res.items;
+    renderChecklists(res.items, true);
+    updateCliPreview();
+    return true;
+  }} catch (e) {{
+    alert('Không xoá được checklist: ' + e.message);
+    return false;
   }}
 }}
 
@@ -1032,6 +1203,7 @@ function gatherPayload() {{
     matrix: matrix,
     custom_profile: document.getElementById('custom_profile').value.trim(),
     checklists: checklists,
+    extra_checklist_rules: document.getElementById('extra_checklist_rules').value.trim(),
     strategy: document.getElementById('strategy').value,
     max_steps: Number(document.getElementById('max_steps').value || 15),
     fail_on: document.getElementById('fail_on').value,
@@ -1076,6 +1248,9 @@ function updateCliPreview() {{
     parts.push('--strategy', p.strategy, '--max-steps', String(p.max_steps));
   }}
   p.checklists.forEach(c => parts.push('--checklist', c));
+  if (p.extra_checklist_rules) {{
+    p.extra_checklist_rules.split(/\\r?\\n/).map(s => s.trim()).filter(Boolean).forEach(r => parts.push('--extra-rule', `"${{r}}"`));
+  }}
   if (p.fail_on && p.fail_on !== 'none') parts.push('--fail-on', p.fail_on);
   if (!p.detectors.enabled) parts.push('--no-static-checks');
   document.getElementById('cli-preview').textContent = parts.join(' ');
@@ -1101,7 +1276,10 @@ async function loadPreset(name) {{
     }}
     if (Array.isArray(data.checklists)) {{
       const set = new Set(data.checklists);
-      document.querySelectorAll('.chk-chk').forEach(el => el.checked = set.has(el.value));
+      document.querySelectorAll('.chk-chk').forEach(el => {{
+        const fn = el.dataset.filename || '';
+        el.checked = set.has(el.value) || set.has('checklists/' + fn) || set.has('custom_checklists/' + fn);
+      }});
     }}
     updateCliPreview();
   }} catch (e) {{
@@ -1277,12 +1455,19 @@ class WebUiServer:
         host: str = "127.0.0.1",
         port: int = 8765,
         base_output_dir: Path | None = None,
+        custom_checklists_dir: Path | None = None,
     ) -> None:
         self.host = host
         self.base_output_dir = Path(base_output_dir or (resolve_writable_root() / "output")).resolve()
         self.base_output_dir.mkdir(parents=True, exist_ok=True)
+        self.custom_checklists_dir = Path(
+            custom_checklists_dir or resolve_custom_checklists_dir()
+        ).resolve()
         self.csrf_token = secrets.token_hex(16)
-        self.jobs = JobManager(self.base_output_dir)
+        self.jobs = JobManager(
+            self.base_output_dir,
+            custom_checklists_dir=self.custom_checklists_dir,
+        )
 
         handler_cls = self._make_handler()
         try:
@@ -1371,7 +1556,7 @@ class WebUiServer:
                             "env": _collect_env_state(),
                             "devices": _collect_devices(),
                             "profiles": {k: v.to_dict() for k, v in BUILTIN_PROFILES.items()},
-                            "checklists": _list_checklists(),
+                            "checklists": _list_checklists(outer.custom_checklists_dir),
                             "presets": _list_presets(),
                             "strategies": list(STRATEGY_CHOICES),
                             "fail_on_choices": list(FAIL_ON_CHOICES),
@@ -1383,6 +1568,9 @@ class WebUiServer:
                     return
                 if path == "/api/devices":
                     self._send_json({"devices": _collect_devices()})
+                    return
+                if path == "/api/checklists":
+                    self._send_json({"items": _list_checklists(outer.custom_checklists_dir)})
                     return
                 if path == "/api/job":
                     since = int((qs.get("since") or ["0"])[0] or 0)
@@ -1403,21 +1591,46 @@ class WebUiServer:
                     self._send_json(json.loads(target.read_text(encoding="utf-8")))
                     return
                 if path == "/api/checklist":
-                    rel = (qs.get("path") or [""])[0].strip()
-                    fname = Path(rel.replace("\\", "/")).name
-                    if not _SAFE_NAME_RE.match(fname) or not fname.endswith(".md"):
-                        self._send_json({"error": "Tên checklist không hợp lệ."}, status=400)
-                        return
-                    target = (CHECKLISTS_DIR / fname).resolve()
+                    raw_name = (qs.get("name") or [""])[0].strip()
+                    if not raw_name:
+                        rel = (qs.get("path") or [""])[0].strip().replace("\\", "/")
+                        if rel.startswith("checklists/"):
+                            raw_name = rel.removeprefix("checklists/")
+                        elif rel.startswith("custom_checklists/"):
+                            raw_name = rel.removeprefix("custom_checklists/")
+                        else:
+                            raw_name = rel
                     try:
-                        target.relative_to(CHECKLISTS_DIR.resolve())
+                        fname = _sanitize_checklist_filename(raw_name)
+                    except ValueError as exc:
+                        self._send_json({"error": str(exc)}, status=400)
+                        return
+                    builtin_target = (CHECKLISTS_DIR / fname).resolve()
+                    custom_target = (outer.custom_checklists_dir / fname).resolve()
+                    try:
+                        custom_target.relative_to(outer.custom_checklists_dir)
+                        builtin_target.relative_to(CHECKLISTS_DIR.resolve())
                     except ValueError:
                         self._send_json({"error": "Truy cập bị từ chối."}, status=403)
                         return
-                    if not target.exists():
+                    is_builtin = builtin_target.exists()
+                    is_custom = custom_target.exists()
+                    if not is_custom and not is_builtin:
                         self._send_json({"error": "Không tìm thấy checklist."}, status=404)
                         return
-                    self._send_json({"name": fname, "content": target.read_text(encoding="utf-8")})
+                    target = custom_target if is_custom else builtin_target
+                    overridden = is_builtin and is_custom
+                    source = "overridden" if overridden else ("custom" if is_custom else "builtin")
+                    self._send_json(
+                        {
+                            "name": Path(fname).stem,
+                            "filename": fname,
+                            "content": target.read_text(encoding="utf-8"),
+                            "builtin": is_builtin,
+                            "overridden": overridden,
+                            "source": source,
+                        }
+                    )
                     return
                 if path.startswith("/reports/"):
                     self._serve_report_file(path)
@@ -1478,6 +1691,70 @@ class WebUiServer:
                             encoding="utf-8",
                         )
                         self._send_json({"path": str(dest)})
+                        return
+
+                    if path == "/api/checklists":
+                        body = self._read_json_body()
+                        fname = _sanitize_checklist_filename(str(body.get("filename") or ""))
+                        content = body.get("content")
+                        if not isinstance(content, str) or not content.strip():
+                            self._send_json({"error": "Nội dung checklist không được để trống."}, status=400)
+                            return
+                        encoded = content.encode("utf-8")
+                        if len(encoded) > _MAX_CHECKLIST_BYTES:
+                            self._send_json({"error": "Checklist quá lớn (tối đa 200 KB)."}, status=400)
+                            return
+                        outer.custom_checklists_dir.mkdir(parents=True, exist_ok=True)
+                        dest = (outer.custom_checklists_dir / fname).resolve()
+                        try:
+                            dest.relative_to(outer.custom_checklists_dir)
+                        except ValueError:
+                            self._send_json({"error": "Truy cập bị từ chối."}, status=403)
+                            return
+                        dest.write_text(content, encoding="utf-8")
+                        source = "overridden" if (CHECKLISTS_DIR / fname).exists() else "custom"
+                        self._send_json(
+                            {
+                                "filename": fname,
+                                "path": f"custom_checklists/{fname}",
+                                "source": source,
+                                "items": _list_checklists(outer.custom_checklists_dir),
+                            }
+                        )
+                        return
+
+                    if path == "/api/checklists/delete":
+                        body = self._read_json_body()
+                        fname = _sanitize_checklist_filename(str(body.get("filename") or ""))
+                        dest = (outer.custom_checklists_dir / fname).resolve()
+                        try:
+                            dest.relative_to(outer.custom_checklists_dir)
+                        except ValueError:
+                            self._send_json({"error": "Truy cập bị từ chối."}, status=403)
+                            return
+                        is_builtin = (CHECKLISTS_DIR / fname).exists()
+                        if dest.exists():
+                            dest.unlink()
+                            self._send_json(
+                                {
+                                    "deleted": True,
+                                    "reverted_to_builtin": is_builtin,
+                                    "items": _list_checklists(outer.custom_checklists_dir),
+                                }
+                            )
+                            return
+                        if is_builtin:
+                            self._send_json(
+                                {
+                                    "error": (
+                                        "Checklist mặc định không thể xoá vĩnh viễn — "
+                                        "hãy bỏ tick nếu không dùng, hoặc bấm Sửa để tuỳ chỉnh riêng."
+                                    )
+                                },
+                                status=400,
+                            )
+                            return
+                        self._send_json({"error": "Không tìm thấy checklist."}, status=404)
                         return
 
                     if path == "/api/run":

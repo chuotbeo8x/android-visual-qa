@@ -31,6 +31,35 @@ TOOL_ROOT = resolve_tool_root()
 CHECKLISTS_DIR = TOOL_ROOT / "checklists"
 DEFAULT_CHECKLIST_PATH = CHECKLISTS_DIR / "default.md"
 
+
+def resolve_custom_checklists_dir(base_dir: Path | None = None) -> Path:
+    """Return writable directory storing user-created or overridden checklists."""
+    root = Path(base_dir) if base_dir is not None else resolve_writable_root()
+    return root / "custom_checklists"
+
+
+def resolve_checklist_path(raw: str | Path, custom_dir: Path | None = None) -> Path:
+    """Resolve a checklist reference, preferring custom_checklists overrides over built-ins."""
+    p = Path(raw)
+    if p.is_absolute() and p.exists():
+        return p
+    raw_str = str(raw).replace("\\", "/")
+    cdir = Path(custom_dir) if custom_dir is not None else resolve_custom_checklists_dir()
+    if raw_str.startswith("custom_checklists/"):
+        fname = Path(raw_str).name
+        return cdir / fname
+    if raw_str.startswith("checklists/"):
+        fname = Path(raw_str).name
+        override = cdir / fname
+        if override.exists():
+            return override
+        return CHECKLISTS_DIR / fname
+    for base in (resolve_writable_root(), TOOL_ROOT):
+        cand = base / raw
+        if cand.exists():
+            return cand
+    return TOOL_ROOT / raw
+
 DEFAULT_PACKAGE = "com.example.app"
 DEFAULT_ACTIVITY = ""
 
@@ -350,6 +379,7 @@ class RunConfig:
     mission: str = DEFAULT_MISSION
     checklist_path: Path = field(default_factory=lambda: DEFAULT_CHECKLIST_PATH)
     checklist_paths: list[Path] = field(default_factory=list)
+    extra_checklist_rules: str = ""
     test_dark_mode: bool = True
     wm_size: str | None = None
     density: int | None = None
@@ -390,6 +420,7 @@ class RunConfig:
             "step_delay_sec": self.step_delay_sec,
             "mission": self.mission,
             "checklists": [str(p) for p in self.resolved_checklists()],
+            "extra_checklist_rules": self.extra_checklist_rules,
             "test_dark_mode": self.test_dark_mode,
             "wm_size": self.wm_size,
             "density": self.density,

@@ -9,7 +9,7 @@ from typing import Any
 from .adb import LogcatFinding
 from .agent import StepRecord
 from .annotator import draw_issue_annotations, get_image_size, normalize_bbox
-from .config import DEFAULT_CHECKLIST_PATH, RunConfig
+from .config import DEFAULT_CHECKLIST_PATH, RunConfig, resolve_checklist_path
 from .detectors import compare_with_baseline, detect_pixel_issues, detect_static_ui_issues
 from .figma import (
     FigmaClient,
@@ -267,7 +267,12 @@ class VisualQaAnalyzer:
     def __init__(self, vlm: VlmClient | None, config: RunConfig) -> None:
         self.vlm = vlm
         self.config = config
-        self.checklist_text = load_checklists(config.resolved_checklists())
+        resolved_paths = [resolve_checklist_path(p) for p in config.resolved_checklists()]
+        text = load_checklists(resolved_paths)
+        extra = (config.extra_checklist_rules or "").strip()
+        if extra:
+            text = f"{text}\n\n---\n\n## Quy tắc bổ sung riêng\n{extra}"
+        self.checklist_text = text
         self.total_input_tokens = 0
         self.total_output_tokens = 0
 

@@ -18,9 +18,11 @@ Công cụ tự động cài file `.apk` lên **điện thoại Android thật (
 4. **4 chiến lược khám phá (`--strategy`) & Guardrail an toàn**
    - `breadth` (quét rộng mọi tab), `deep` (mở form/sheet/chi tiết sâu), `chaos` (thử stress dễ crash), `guided` (theo `--scenario` có bảng PASS/FAIL).
    - Guardrail lập trình `--forbid-label` chặn cứng việc bấm các nút nguy hiểm (*xoá tài khoản, SOS, thanh toán, xoá vĩnh viễn...*) ngay cả khi AI lỡ chọn.
-5. **Đa Checklist & File cấu hình JSON**
-   - Truyền `--checklist` nhiều lần để gộp các checklist (`checklists/default.md`, `checklists/accessibility.md`, `checklists/strict_release.md`, `checklists/family_hub.md`).
-   - Hỗ trợ `--config configs/family_hub.json` (cờ CLI tường minh luôn ghi đè file JSON).
+5. **Đa Checklist (Thêm / Sửa / Xoá thoải mái) & File cấu hình JSON**
+   - Hoàn toàn **độc lập ứng dụng** — không gắn cứng quy tắc của bất kỳ app cụ thể nào.
+   - Có sẵn 4 checklist chung: `checklists/default.md`, `checklists/accessibility.md`, `checklists/strict_release.md`, `checklists/figma_fidelity.md`.
+   - **Trên Web UI**: bấm **+ Thêm checklist mới**, **sửa** trực tiếp nội dung Markdown, **xoá** checklist tuỳ chỉnh hoặc **khôi phục** bản mặc định (tự lưu an toàn vào `custom_checklists/`, dùng tốt cả với `AndroidVisualQA.exe`), hoặc gõ nhanh **Quy tắc bổ sung nhanh** cho riêng từng lần chạy.
+   - **Trên CLI**: truyền `--checklist` nhiều lần để gộp nhiều file `.md`, dùng `--extra-rule "..."` để thêm quy tắc nhanh, và hỗ trợ `--config configs/standard.json` hoặc `--config configs/full_matrix.json` (cờ CLI tường minh luôn ghi đè file JSON).
 6. **Quality Gate & Báo cáo chuẩn CI**
    - Xuất `report.html` (lọc theo mức độ **và** theo profile, nhãn nguồn lỗi `AI`/`STATIC`/`PIXEL`/`DIFF`, đổi giữa ảnh *Khoanh lỗi / Ảnh gốc / Diff*, dải thông tin thiết bị & hiệu năng), `report.md`, `session.json`, `recorded_flow.json` và **`junit.xml`**.
    - `--fail-on critical|high|medium|low` trả exit code `3` khi vi phạm ngưỡng.
@@ -63,7 +65,8 @@ export GEMINI_API_KEY="your-key"      # hoặc ANTHROPIC_API_KEY / OPENAI_API_KE
 
 ### 1. Tạo config mẫu & chạy matrix trên điện thoại thật / emulator
 ```bash
-python3 -m android_visual_qa init-config --preset family_hub --output qa_config.json
+python3 -m android_visual_qa init-config --preset standard --output qa_config.json
+# hoặc: python3 -m android_visual_qa init-config --preset full_matrix --output qa_config.json
 python3 -m android_visual_qa run --config qa_config.json --apk path/to/app.apk
 ```
 

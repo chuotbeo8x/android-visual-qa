@@ -77,7 +77,7 @@ class TestReporterAndAnnotator(unittest.TestCase):
                 theme="light",
                 screen_name="Hôm nay",
                 screen_signature="abc123",
-                current_package="com.giaky.familyhub",
+                current_package="com.example.app",
                 screenshot_path=shot,
                 som_path=None,
                 elements_count=3,
@@ -86,7 +86,7 @@ class TestReporterAndAnnotator(unittest.TestCase):
             )
             exploration = ExplorationResult(
                 mode="explore",
-                package="com.giaky.familyhub",
+                package="com.example.app",
                 screen_size=(1080, 2400),
                 steps=[step],
                 flow_steps=[FlowStep(action_type="tap", x=100, y=200)],

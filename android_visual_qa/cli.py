@@ -32,6 +32,7 @@ from .config import (
     detect_provider,
     load_config_file,
     parse_profile_spec,
+    resolve_custom_checklists_dir,
 )
 from .detectors import DetectorConfig
 from .emulator import EmulatorManager, check_kvm_status, find_emulator_binary
@@ -73,6 +74,12 @@ def _add_vlm_args(parser: argparse.ArgumentParser, *, include_baseline: bool = T
         type=Path,
         default=None,
         help="File Markdown checklist (có thể truyền nhiều lần để gộp checklist).",
+    )
+    parser.add_argument(
+        "--extra-rule",
+        action="append",
+        default=None,
+        help="Thêm nhanh 1 quy tắc kiểm tra UI bổ sung (lặp lại nhiều lần nếu muốn).",
     )
     if include_baseline:
         parser.add_argument(
@@ -187,7 +194,12 @@ def build_parser() -> argparse.ArgumentParser:
     # init-config
     p_init = sub.add_parser("init-config", help="Tạo nhanh file cấu hình JSON mẫu.")
     p_init.add_argument("--output", type=Path, default=Path("qa_config.json"), help="Đường dẫn file JSON cần tạo.")
-    p_init.add_argument("--preset", choices=("generic", "family_hub"), default="generic", help="Mẫu cấu hình.")
+    p_init.add_argument(
+        "--preset",
+        choices=("standard", "full_matrix"),
+        default="standard",
+        help="Mẫu cấu hình đa ứng dụng (standard hoặc full_matrix).",
+    )
 
     # ui
     p_ui = sub.add_parser("ui", help="Mở bảng điều khiển cấu hình trực quan trên trình duyệt (127.0.0.1).")
@@ -284,6 +296,12 @@ def _build_config_from_args(args: argparse.Namespace) -> RunConfig:
     else:
         forbidden = list(DEFAULT_FORBIDDEN_LABELS)
 
+    extra_rules_cli = getattr(args, "extra_rule", None)
+    if extra_rules_cli:
+        extra_rules = "\n".join(f"- {str(r).strip()}" for r in extra_rules_cli if str(r).strip())
+    else:
+        extra_rules = str(file_cfg.get("extra_checklist_rules") or "").strip()
+
     baseline_val = getattr(args, "cmp_baseline_dir", None) or pick("baseline_dir", "baseline_dir", None)
     apk_val = pick("apk", "apk_path", None)
 
@@ -298,6 +316,7 @@ def _build_config_from_args(args: argparse.Namespace) -> RunConfig:
         mission=str(pick("mission", "mission", DEFAULT_MISSION)),
         checklist_path=checklist_paths[0],
         checklist_paths=checklist_paths,
+        extra_checklist_rules=extra_rules,
         test_dark_mode=bool(getattr(args, "test_dark_mode", False) or file_cfg.get("test_dark_mode", False)),
         wm_size=pick("wm_size", "wm_size", None),
         density=pick("density", "density", None),
@@ -404,9 +423,19 @@ def _cmd_profiles() -> int:
         print(f"  - {name:16s} [{spec}] — {p.description}")
     print("\nCú pháp profile tuỳ chỉnh: ten:dark=1,font=1.3,size=720x1280,dpi=320,orient=landscape,offline=1")
     print("\n=== Checklists có sẵn ===")
+    custom_dir = resolve_custom_checklists_dir()
+    custom_names: set[str] = set()
+    if custom_dir.exists():
+        custom_names = {p.name for p in custom_dir.glob("*.md")}
     if CHECKLISTS_DIR.exists():
         for p in sorted(CHECKLISTS_DIR.glob("*.md")):
-            print(f"  - checklists/{p.name}")
+            note = " (đã sửa bản mặc định)" if p.name in custom_names else ""
+            print(f"  - checklists/{p.name}{note}")
+    if custom_dir.exists():
+        builtin_names = {p.name for p in CHECKLISTS_DIR.glob("*.md")} if CHECKLISTS_DIR.exists() else set()
+        for p in sorted(custom_dir.glob("*.md")):
+            if p.name not in builtin_names:
+                print(f"  - custom_checklists/{p.name} (tuỳ chỉnh)")
     print("\n=== Chiến lược điều hướng (--strategy) ===")
     for s in STRATEGY_CHOICES:
         print(f"  - {s}")
@@ -414,7 +443,7 @@ def _cmd_profiles() -> int:
 
 
 def _cmd_init_config(output: Path, preset: str) -> int:
-    src = TOOL_ROOT / "configs" / ("family_hub.json" if preset == "family_hub" else "full_matrix.json")
+    src = TOOL_ROOT / "configs" / ("full_matrix.json" if preset == "full_matrix" else "standard.json")
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     if src.exists():

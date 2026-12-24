@@ -13,7 +13,7 @@ from android_visual_qa.ui_tree import (
 SAMPLE_XML = """<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
 <hierarchy rotation="0">
   <node index="0" class="android.widget.FrameLayout" bounds="[0,0][1080,2400]" clickable="false">
-    <node index="0" class="android.widget.TextView" text="Gia Ký" resource-id="com.giaky.familyhub:id/title" bounds="[48,120][300,200]" clickable="false" />
+    <node index="0" class="android.widget.TextView" text="Trang chủ" resource-id="com.example.app:id/title" bounds="[48,120][300,200]" clickable="false" />
     <node index="1" class="android.view.View" text="" content-desc="Dùng thử không cần đăng nhập" resource-id="" bounds="[64,1800][1016,1940]" clickable="true" />
     <node index="2" class="android.view.View" text="" content-desc="Dùng thử không cần đăng nhập" resource-id="" bounds="[66,1802][1014,1938]" clickable="false" />
     <node index="3" class="android.widget.EditText" text="" content-desc="Tìm kiếm" resource-id="search_box" bounds="[48,260][1032,380]" clickable="true" />
@@ -30,7 +30,7 @@ class TestUiTree(unittest.TestCase):
         self.assertEqual(len(elements), 3)
 
         # Sorted top-to-bottom
-        self.assertEqual(elements[0].label, "Gia Ký")
+        self.assertEqual(elements[0].label, "Trang chủ")
         self.assertEqual(elements[0].short_type, "text")
 
         self.assertEqual(elements[1].label, "Tìm kiếm")
@@ -48,9 +48,9 @@ class TestUiTree(unittest.TestCase):
         self.assertEqual(parse_uiautomator_xml("<broken"), [])
 
     def test_signature_includes_dhash_for_sparse_flutter_screens(self) -> None:
-        sig_a = compute_screen_signature([], "com.giaky.familyhub", image_dhash="0000ffff")
-        sig_b = compute_screen_signature([], "com.giaky.familyhub", image_dhash="ffff0000")
-        sig_a_same = compute_screen_signature([], "com.giaky.familyhub", image_dhash="0000ffff")
+        sig_a = compute_screen_signature([], "com.example.app", image_dhash="0000ffff")
+        sig_b = compute_screen_signature([], "com.example.app", image_dhash="ffff0000")
+        sig_a_same = compute_screen_signature([], "com.example.app", image_dhash="0000ffff")
         self.assertEqual(sig_a, sig_a_same)
         self.assertNotEqual(sig_a, sig_b)
 

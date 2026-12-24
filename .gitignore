@@ -10,6 +10,7 @@ venv/
 
 # Tool outputs & local APKs
 output/
+custom_checklists/
 *.apk
 *.aab
 *.jks
