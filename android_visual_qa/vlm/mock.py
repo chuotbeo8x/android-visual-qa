@@ -28,10 +28,31 @@ class MockVlmClient(VlmClient):
         image_paths: list[Path],
         model_override: str | None = None,
     ) -> VlmResponse:
+        is_figma = "fidelity_score" in system_prompt or "Design QA Lead" in system_prompt
         is_qa = "chuyên gia Visual QA" in system_prompt or '"overall_status"' in system_prompt
-        if is_qa:
+        if is_figma:
             self.qa_calls += 1
             parsed: dict[str, Any] = {
+                "screen_name": f"Đối chiếu Figma {self.qa_calls}",
+                "overall_status": "warning",
+                "fidelity_score": 88,
+                "screen_summary": (
+                    "Kết quả mô phỏng từ Mock VLM: bố cục chính khớp Figma, khác 1–2 chi tiết nhỏ."
+                ),
+                "issues": [
+                    {
+                        "severity": "medium",
+                        "category": "design_rule",
+                        "title": "Mẫu lệch màu nút phụ so với Figma",
+                        "description": "Nút phụ trên app đậm hơn token Figma một chút (dữ liệu từ provider=mock).",
+                        "suggestion": "Dùng đúng màu surface/tonal trong Design Tokens của Figma.",
+                        "bbox": [620, 80, 740, 920],
+                    },
+                ],
+            }
+        elif is_qa:
+            self.qa_calls += 1
+            parsed = {
                 "screen_name": f"Màn hình kiểm thử {self.qa_calls}",
                 "overall_status": "warning",
                 "screen_summary": (

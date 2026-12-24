@@ -111,6 +111,24 @@ python3 -m android_visual_qa audit \
   --provider claude
 ```
 
+### 5. So sánh App với thiết kế Figma (`figma-compare`)
+Đối chiếu theo ngữ nghĩa thiết kế (bỏ qua giờ/ngày/dữ liệu động, tự cắt status bar & navigation bar, chấm điểm `fidelity_score / 100`, tạo ảnh **Side-by-Side**):
+
+```bash
+# Cách A: Export frame Figma ra PNG rồi so với ảnh chụp app
+python3 -m android_visual_qa figma-compare \
+  --app-dir output/latest/screenshots \
+  --figma-dir path/to/figma_pngs \
+  --provider gemini
+
+# Cách B: Tự tải ảnh & trích Design Tokens (màu hex, font, radius, Auto Layout) từ Figma API
+export FIGMA_TOKEN="figd_..."
+python3 -m android_visual_qa figma-compare \
+  --app-dir output/latest/screenshots/step_01_light.png \
+  --figma-url "https://www.figma.com/design/<file_key>/App?node-id=12-34" \
+  --provider gemini
+```
+
 ## Lưu ý ABI cho Emulator
 Emulator Linux/CI KVM thường chạy `x86_64`, còn điện thoại thật chạy `arm64-v8a`. Nếu gặp `INSTALL_FAILED_NO_MATCHING_ABIS` với app Flutter, build bản debug cho emulator bằng:
 ```bash

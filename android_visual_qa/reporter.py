@@ -25,6 +25,7 @@ _SEVERITY_LABELS = {
 
 _SOURCE_LABELS = {
     "vlm": "AI",
+    "figma": "FIGMA",
     "static": "STATIC",
     "pixel": "PIXEL",
     "diff": "DIFF",
@@ -52,13 +53,17 @@ def _relative_or_copy(src: Path | None, output_dir: Path, subdir: str = "screens
 def _compute_stats(
     audits: list[ScreenAuditResult],
     logcat_findings: list[LogcatFinding],
-) -> dict[str, int]:
+) -> dict[str, int | float | None]:
     counts: Counter[str] = Counter()
     source_counts: Counter[str] = Counter()
+    scores: list[int] = []
     for audit in audits:
+        if audit.fidelity_score is not None:
+            scores.append(audit.fidelity_score)
         for issue in audit.issues:
             counts[issue.severity] += 1
             source_counts[issue.source] += 1
+    avg_fidelity = round(sum(scores) / len(scores), 1) if scores else None
     return {
         "screens": len(audits),
         "screens_pass": sum(1 for a in audits if a.overall_status == "pass"),
@@ -70,10 +75,12 @@ def _compute_stats(
         "medium": counts["medium"],
         "low": counts["low"],
         "source_vlm": source_counts["vlm"],
+        "source_figma": source_counts["figma"],
         "source_static": source_counts["static"],
         "source_pixel": source_counts["pixel"],
         "source_diff": source_counts["diff"],
         "logcat_findings": len(logcat_findings),
+        "avg_fidelity_score": avg_fidelity,
     }
 
 
@@ -197,6 +204,9 @@ def _build_markdown(
         ]
     )
 
+    if stats.get("avg_fidelity_score") is not None:
+        lines.insert(-1, f"| Điểm khớp Figma trung bình | {stats['avg_fidelity_score']} / 100 |")
+
     if exploration is not None and exploration.scenario_results:
         lines.extend(
             [
@@ -216,16 +226,24 @@ def _build_markdown(
         lines.append("## Chi tiết theo màn hình")
         lines.append("")
         for audit in audits:
-            orig_rel, ann_rel, diff_rel = image_map.get(audit.screen_id, (None, None, None))
+            imgs = image_map.get(audit.screen_id, {})
+            orig_rel, ann_rel, diff_rel = imgs.get("orig"), imgs.get("ann"), imgs.get("diff")
+            fig_rel, sbs_rel = imgs.get("figma"), imgs.get("sbs")
             lines.append(
                 f"### {audit.screen_name} (`{audit.profile_name}` / `{audit.theme}`, bước {audit.step_index}) — **{audit.overall_status.upper()}**"
             )
+            if audit.fidelity_score is not None:
+                lines.append(f"- Điểm khớp Figma: **{audit.fidelity_score}/100**")
             if audit.screen_summary:
                 lines.append(audit.screen_summary)
             if audit.baseline_diff_ratio is not None:
                 lines.append(f"- Khác biệt so với baseline: **{audit.baseline_diff_ratio * 100:.2f}%**")
             if audit.error:
                 lines.append(f"> ⚠️ Lỗi VLM: {audit.error}")
+            if sbs_rel:
+                lines.append(f"- Ảnh Side-by-Side: `{sbs_rel}`")
+            if fig_rel:
+                lines.append(f"- Ảnh Figma gốc: `{fig_rel}`")
             if ann_rel:
                 lines.append(f"- Ảnh khoanh lỗi: `{ann_rel}` (gốc: `{orig_rel}`)")
             elif orig_rel:
@@ -284,8 +302,8 @@ def _build_html(
     exploration: ExplorationResult | None,
     audits: list[ScreenAuditResult],
     logcat_findings: list[LogcatFinding],
-    stats: dict[str, int],
-    image_map: dict[str, tuple[str | None, str | None, str | None]],
+    stats: dict[str, int | float | None],
+    image_map: dict[str, dict[str, str | None]],
     gate_passed: bool,
     gate_message: str,
 ) -> str:
@@ -294,20 +312,32 @@ def _build_html(
 
     cards_html: list[str] = []
     for audit in audits:
-        orig_rel, ann_rel, diff_rel = image_map.get(audit.screen_id, (None, None, None))
+        imgs = image_map.get(audit.screen_id, {})
+        orig_rel, ann_rel, diff_rel = imgs.get("orig"), imgs.get("ann"), imgs.get("diff")
+        fig_rel, sbs_rel = imgs.get("figma"), imgs.get("sbs")
         severities = sorted({i.severity for i in audit.issues})
         data_sev = " ".join(severities) if severities else "pass"
         badge_cls = f"badge-{esc(audit.overall_status)}"
-        default_img = ann_rel or orig_rel or diff_rel or ""
+        default_img = sbs_rel or ann_rel or orig_rel or diff_rel or fig_rel or ""
 
         toggle_btns: list[str] = []
-        if ann_rel:
+        if sbs_rel:
             toggle_btns.append(
-                f'<button type="button" class="toggle-btn{" active" if default_img == ann_rel else ""}" data-src="{esc(ann_rel)}" onclick="swapImg(this)">Khoanh lỗi</button>'
+                f'<button type="button" class="toggle-btn{" active" if default_img == sbs_rel else ""}" data-src="{esc(sbs_rel)}" onclick="swapImg(this)">Side-by-Side</button>'
+            )
+        if ann_rel:
+            label_ann = "App (Khoanh lỗi)" if fig_rel else "Khoanh lỗi"
+            toggle_btns.append(
+                f'<button type="button" class="toggle-btn{" active" if default_img == ann_rel else ""}" data-src="{esc(ann_rel)}" onclick="swapImg(this)">{label_ann}</button>'
+            )
+        if fig_rel:
+            toggle_btns.append(
+                f'<button type="button" class="toggle-btn{" active" if default_img == fig_rel else ""}" data-src="{esc(fig_rel)}" onclick="swapImg(this)">Figma</button>'
             )
         if orig_rel:
+            label_orig = "App (Gốc)" if fig_rel else "Ảnh gốc"
             toggle_btns.append(
-                f'<button type="button" class="toggle-btn{" active" if default_img == orig_rel else ""}" data-src="{esc(orig_rel)}" onclick="swapImg(this)">Ảnh gốc</button>'
+                f'<button type="button" class="toggle-btn{" active" if default_img == orig_rel else ""}" data-src="{esc(orig_rel)}" onclick="swapImg(this)">{label_orig}</button>'
             )
         if diff_rel:
             toggle_btns.append(
@@ -363,15 +393,21 @@ def _build_html(
             if audit.baseline_diff_ratio is not None
             else ""
         )
+        fidelity_badge = (
+            f' · Khớp Figma: <strong>{audit.fidelity_score}/100</strong>'
+            if audit.fidelity_score is not None
+            else ""
+        )
+        body_cls = "card-body sbs-layout" if sbs_rel else "card-body"
         cards_html.append(
             f'<section class="screen-card" data-severities="{esc(data_sev)}" data-profile="{esc(audit.profile_name)}">'
             f'<div class="card-header">'
             f'<div><h2>{esc(audit.screen_name)}</h2>'
-            f'<div class="card-meta">Bước {audit.step_index} · Profile: <strong>{esc(audit.profile_name)}</strong> · Theme: <strong>{esc(audit.theme)}</strong> · {len(audit.issues)} lỗi{diff_badge}</div>'
+            f'<div class="card-meta">Bước {audit.step_index} · Profile: <strong>{esc(audit.profile_name)}</strong> · Theme: <strong>{esc(audit.theme)}</strong> · {len(audit.issues)} lỗi{diff_badge}{fidelity_badge}</div>'
             f"</div>"
             f'<span class="status-badge {badge_cls}">{esc(audit.overall_status.upper())}</span>'
             f"</div>"
-            f'<div class="card-body">'
+            f'<div class="{body_cls}">'
             f"{img_html}"
             f'<div class="details-wrap">'
             f'<p class="summary-text">{esc(audit.screen_summary)}</p>'
@@ -522,7 +558,8 @@ def _build_html(
   .badge-warning {{ background: var(--med); }}
   .badge-fail {{ background: var(--crit); }}
   .card-body {{ display: grid; grid-template-columns: minmax(240px, 350px) 1fr; gap: 20px; align-items: start; }}
-  @media (max-width: 780px) {{ .card-body {{ grid-template-columns: 1fr; }} }}
+  .card-body.sbs-layout {{ grid-template-columns: minmax(320px, 1.2fr) minmax(260px, 0.8fr); }}
+  @media (max-width: 780px) {{ .card-body, .card-body.sbs-layout {{ grid-template-columns: 1fr; }} }}
   .shot-wrap img {{ width: 100%; border-radius: 10px; border: 1px solid var(--border); cursor: zoom-in; background: #111; display: block; }}
   .shot-wrap.empty {{ padding: 40px 16px; text-align: center; color: var(--muted); background: var(--bg); border-radius: 10px; }}
   .img-toggle {{ display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }}
@@ -544,6 +581,7 @@ def _build_html(
   .src-static {{ background: #7c3aed; }}
   .src-pixel {{ background: #be123c; }}
   .src-diff {{ background: #a21caf; }}
+  .src-figma {{ background: #4f46e5; }}
   .src-vlm {{ background: #0f766e; }}
   .meta-chip {{ font-size: 11px; background: #e5e7eb; color: #374151; padding: 2px 7px; border-radius: 6px; }}
   .issue-title {{ font-weight: 600; font-size: 14px; }}
@@ -585,11 +623,12 @@ def _build_html(
   <div class="kpi-grid">
     <div class="kpi"><div class="val">{stats['screens']}</div><div class="lbl">Màn hình</div></div>
     <div class="kpi pass"><div class="val">{stats['screens_pass']}</div><div class="lbl">Đạt (Pass)</div></div>
+    {f'<div class="kpi" style="border-color:#c7d2fe;background:#eef2ff;"><div class="val" style="color:#4f46e5;">{stats["avg_fidelity_score"]}</div><div class="lbl">Khớp Figma /100</div></div>' if stats.get("avg_fidelity_score") is not None else ""}
     <div class="kpi crit"><div class="val">{stats['critical']}</div><div class="lbl">Critical</div></div>
     <div class="kpi high"><div class="val">{stats['high']}</div><div class="lbl">High</div></div>
     <div class="kpi med"><div class="val">{stats['medium']}</div><div class="lbl">Medium</div></div>
     <div class="kpi low"><div class="val">{stats['low']}</div><div class="lbl">Low</div></div>
-    <div class="kpi"><div class="val">{stats['source_static'] + stats['source_pixel'] + stats['source_diff']}</div><div class="lbl">Static/Pixel/Diff</div></div>
+    <div class="kpi"><div class="val">{int(stats['source_static'] or 0) + int(stats['source_pixel'] or 0) + int(stats['source_diff'] or 0)}</div><div class="lbl">Static/Pixel/Diff</div></div>
     <div class="kpi crit"><div class="val">{stats['logcat_findings']}</div><div class="lbl">Logcat lỗi</div></div>
   </div>
 
@@ -665,12 +704,15 @@ def write_reports(
     output_dir.mkdir(parents=True, exist_ok=True)
     generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
-    image_map: dict[str, tuple[str | None, str | None, str | None]] = {}
+    image_map: dict[str, dict[str, str | None]] = {}
     for audit in audits:
-        orig_rel = _relative_or_copy(audit.screenshot_path, output_dir, "screenshots")
-        ann_rel = _relative_or_copy(audit.annotated_path, output_dir, "annotated")
-        diff_rel = _relative_or_copy(audit.diff_path, output_dir, "diffs")
-        image_map[audit.screen_id] = (orig_rel, ann_rel, diff_rel)
+        image_map[audit.screen_id] = {
+            "orig": _relative_or_copy(audit.screenshot_path, output_dir, "screenshots"),
+            "ann": _relative_or_copy(audit.annotated_path, output_dir, "annotated"),
+            "diff": _relative_or_copy(audit.diff_path, output_dir, "diffs"),
+            "figma": _relative_or_copy(audit.figma_path, output_dir, "figma"),
+            "sbs": _relative_or_copy(audit.side_by_side_path, output_dir, "side_by_side"),
+        }
 
     stats = _compute_stats(audits, logcat_findings)
 
@@ -700,9 +742,11 @@ def write_reports(
         "audits": [
             {
                 **a.to_dict(output_dir),
-                "screenshot_path": image_map[a.screen_id][0],
-                "annotated_path": image_map[a.screen_id][1],
-                "diff_path": image_map[a.screen_id][2],
+                "screenshot_path": image_map[a.screen_id]["orig"],
+                "annotated_path": image_map[a.screen_id]["ann"],
+                "diff_path": image_map[a.screen_id]["diff"],
+                "figma_path": image_map[a.screen_id]["figma"],
+                "side_by_side_path": image_map[a.screen_id]["sbs"],
             }
             for a in audits
         ],

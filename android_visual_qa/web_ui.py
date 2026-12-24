@@ -43,8 +43,9 @@ from .config import (
 )
 from .detectors import DetectorConfig
 from .emulator import EmulatorManager, check_kvm_status, find_emulator_binary
+from .figma import resolve_figma_token
 from .reporter import write_reports
-from .visual_qa import VisualQaAnalyzer, evaluate_quality_gate
+from .visual_qa import VisualQaAnalyzer, evaluate_quality_gate, resolve_figma_pairs
 from .vlm import create_vlm_client
 
 _SAFE_APK_RE = re.compile(r"^[A-Za-z0-9._-]+\.apk$")
@@ -79,6 +80,7 @@ def _collect_env_state() -> dict[str, Any]:
         "kvm_ok": kvm_ok,
         "kvm_msg": kvm_msg,
         "api_keys": api_keys,
+        "figma_token_env": bool(resolve_figma_token()),
         "detected_provider": detect_provider(),
         "default_models": DEFAULT_MODELS,
         "writable_root": str(resolve_writable_root()),
@@ -194,10 +196,10 @@ def _build_run_config_from_payload(
     run_output_dir: Path,
 ) -> tuple[RunConfig, str, bool]:
     mode = str(payload.get("mode") or "run").strip().lower()
-    if mode not in ("run", "replay", "audit", "compare"):
+    if mode not in ("run", "replay", "audit", "compare", "figma-compare"):
         raise ValueError(f"Chế độ không hợp lệ: {mode!r}")
 
-    no_vlm = bool(payload.get("no_vlm", False)) and mode in ("audit", "compare")
+    no_vlm = bool(payload.get("no_vlm", False)) and mode in ("audit", "compare", "figma-compare")
     provider = str(payload.get("provider") or "").strip().lower() or "gemini"
     api_key = str(payload.get("api_key") or "").strip()
     base_url = str(payload.get("base_url") or "").strip()
@@ -211,9 +213,14 @@ def _build_run_config_from_payload(
     )
 
     raw_checklists = payload.get("checklists") or []
+    default_chk = (
+        TOOL_ROOT / "checklists" / "figma_fidelity.md"
+        if mode == "figma-compare" and (TOOL_ROOT / "checklists" / "figma_fidelity.md").exists()
+        else DEFAULT_CHECKLIST_PATH
+    )
     checklist_paths = [
         _resolve_checklist_path(str(c)) for c in raw_checklists if str(c).strip()
-    ] or [DEFAULT_CHECKLIST_PATH]
+    ] or [default_chk]
 
     matrix_profiles = _parse_matrix_from_payload(payload.get("matrix"))
     if payload.get("custom_profile"):
@@ -438,6 +445,32 @@ class JobManager:
                 audits = analyzer.compare_directories(Path(base_raw), Path(curr_raw))
                 if not audits:
                     raise ValueError(f"Không tìm thấy file .png nào trong: {curr_raw}")
+            elif mode == "figma-compare":
+                app_raw = str(payload.get("app_dir") or "").strip()
+                if not app_raw:
+                    raise ValueError("Chưa nhập đường dẫn thư mục hoặc file ảnh app.")
+                fig_dir_raw = str(payload.get("figma_dir") or "").strip()
+                fig_map_raw = str(payload.get("figma_map") or "").strip()
+                fig_urls_raw = payload.get("figma_urls") or []
+                if isinstance(fig_urls_raw, str):
+                    fig_urls = [u.strip() for u in fig_urls_raw.splitlines() if u.strip()]
+                else:
+                    fig_urls = [str(u).strip() for u in fig_urls_raw if str(u).strip()]
+                fig_token = str(payload.get("figma_token") or "").strip()
+                crop_top = float(payload.get("crop_top", 0.045) or 0.0)
+                crop_bottom = float(payload.get("crop_bottom", 0.035) or 0.0)
+                self.append_log("Đang ghép cặp ảnh Figma ↔ App (và tải Design Tokens nếu dùng link Figma)...")
+                pairs = resolve_figma_pairs(
+                    Path(app_raw),
+                    figma_dir=Path(fig_dir_raw) if fig_dir_raw else None,
+                    figma_urls=fig_urls or None,
+                    figma_map=Path(fig_map_raw) if fig_map_raw else None,
+                    figma_token=fig_token,
+                    cache_dir=Path(config.output_dir) / "figma_cache",
+                )
+                self.append_log(f"Đang đối chiếu ngữ nghĩa thiết kế {len(pairs)} màn hình...")
+                analyzer = VisualQaAnalyzer(vlm, config)
+                audits = analyzer.compare_with_figma(pairs, crop_top=crop_top, crop_bottom=crop_bottom)
             else:
                 def execute_device(serial: str | None):
                     adb = AdbClient(serial=serial)
@@ -658,6 +691,7 @@ def _render_ui_html(csrf_token: str) -> str:
       <button class="tab" data-mode="replay">Chạy lại Flow (replay)</button>
       <button class="tab" data-mode="audit">Soi ảnh PNG (audit)</button>
       <button class="tab" data-mode="compare">So sánh 2 bản (compare)</button>
+      <button class="tab" data-mode="figma-compare">So sánh Figma</button>
     </div>
 
     <div class="card" id="device-card">
@@ -690,6 +724,21 @@ def _render_ui_html(csrf_token: str) -> str:
       <div class="grid-2 hidden" id="compare-section">
         <div class="field"><label>Thư mục Baseline (bản cũ)</label><input type="text" id="baseline_dir_cmp" placeholder="path/to/v1_shots"></div>
         <div class="field"><label>Thư mục Current (bản mới)</label><input type="text" id="current_dir" placeholder="path/to/v2_shots"></div>
+      </div>
+      <div class="hidden" id="figma-section">
+        <div class="grid-2">
+          <div class="field"><label>Thư mục ảnh chụp App (hoặc 1 file .png)</label><input type="text" id="app_dir" placeholder="output/.../screenshots"></div>
+          <div class="field"><label>Thư mục ảnh Export từ Figma (nếu không dùng link)</label><input type="text" id="figma_dir" placeholder="path/to/figma_pngs"></div>
+        </div>
+        <div class="field"><label>Hoặc dán Link Frame Figma (mỗi dòng 1 link có node-id)</label><textarea id="figma_urls" placeholder="https://www.figma.com/design/<file_key>/...?node-id=12-34"></textarea></div>
+        <div class="grid-2">
+          <div class="field"><label>File figma_map.json (tuỳ chọn)</label><input type="text" id="figma_map" placeholder="path/to/figma_map.json"></div>
+          <div class="field"><label>FIGMA_TOKEN (giữ trong RAM) <span id="figma-env-badge" style="color:var(--ok);font-weight:700;"></span></label><input type="password" id="figma_token" placeholder="Bỏ trống nếu dùng thư mục PNG hoặc env"></div>
+        </div>
+        <div class="grid-2">
+          <div class="field"><label>Tỷ lệ cắt status bar trên</label><input type="number" id="crop_top" step="0.005" value="0.045" min="0" max="0.25"></div>
+          <div class="field"><label>Tỷ lệ cắt thanh điều hướng dưới</label><input type="number" id="crop_bottom" step="0.005" value="0.035" min="0" max="0.25"></div>
+        </div>
       </div>
       <div class="field" id="baseline-opt-section"><label>Baseline Dir so sánh hồi quy (tuỳ chọn)</label><input type="text" id="baseline_dir" placeholder="Để trống nếu không so sánh bản cũ"></div>
     </div>
@@ -844,7 +893,8 @@ function setMode(mode) {{
   document.getElementById('flow-section').classList.toggle('hidden', mode !== 'replay');
   document.getElementById('audit-section').classList.toggle('hidden', mode !== 'audit');
   document.getElementById('compare-section').classList.toggle('hidden', mode !== 'compare');
-  document.getElementById('baseline-opt-section').classList.toggle('hidden', mode === 'compare');
+  document.getElementById('figma-section').classList.toggle('hidden', mode !== 'figma-compare');
+  document.getElementById('baseline-opt-section').classList.toggle('hidden', mode === 'compare' || mode === 'figma-compare');
   document.getElementById('matrix-card').classList.toggle('hidden', !needDev);
   document.getElementById('strategy-card').classList.toggle('hidden', mode !== 'run');
   document.getElementById('no-vlm-wrap').classList.toggle('hidden', needDev);
@@ -862,6 +912,11 @@ function renderEnv(env) {{
   ['gemini', 'claude', 'openai'].forEach(p => {{
     if (env.api_keys[p]) pills.push(`<span class="pill ok">${{p.toUpperCase()}} KEY</span>`);
   }});
+  if (env.figma_token_env) {{
+    pills.push(`<span class="pill ok">FIGMA TOKEN</span>`);
+    const fb = document.getElementById('figma-env-badge');
+    if (fb) fb.textContent = '(đã có trong env)';
+  }}
   document.getElementById('env-pills').innerHTML = pills.join('');
 }}
 
@@ -961,6 +1016,13 @@ function gatherPayload() {{
     screenshots_dir: document.getElementById('screenshots_dir').value.trim(),
     baseline_dir: (CURRENT_MODE === 'compare' ? document.getElementById('baseline_dir_cmp').value : document.getElementById('baseline_dir').value).trim(),
     current_dir: document.getElementById('current_dir').value.trim(),
+    app_dir: document.getElementById('app_dir').value.trim(),
+    figma_dir: document.getElementById('figma_dir').value.trim(),
+    figma_urls: document.getElementById('figma_urls').value.trim(),
+    figma_map: document.getElementById('figma_map').value.trim(),
+    figma_token: document.getElementById('figma_token').value.trim(),
+    crop_top: Number(document.getElementById('crop_top').value || 0),
+    crop_bottom: Number(document.getElementById('crop_bottom').value || 0),
     provider: document.getElementById('provider').value,
     model: document.getElementById('model').value.trim(),
     qa_model: document.getElementById('qa_model').value.trim(),
@@ -1002,7 +1064,13 @@ function updateCliPreview() {{
     if (p.baseline_dir) parts.push('--baseline-dir', `"${{p.baseline_dir}}"`);
     if (p.current_dir) parts.push('--current-dir', `"${{p.current_dir}}"`);
   }}
-  if (p.no_vlm && (p.mode === 'audit' || p.mode === 'compare')) parts.push('--no-vlm');
+  if (p.mode === 'figma-compare') {{
+    if (p.app_dir) parts.push('--app-dir', `"${{p.app_dir}}"`);
+    if (p.figma_dir) parts.push('--figma-dir', `"${{p.figma_dir}}"`);
+    if (p.figma_map) parts.push('--figma-map', `"${{p.figma_map}}"`);
+    if (p.figma_urls) p.figma_urls.split(/\\r?\\n/).map(s => s.trim()).filter(Boolean).forEach(u => parts.push('--figma-url', `"${{u}}"`));
+  }}
+  if (p.no_vlm && (p.mode === 'audit' || p.mode === 'compare' || p.mode === 'figma-compare')) parts.push('--no-vlm');
   else if (p.provider) parts.push('--provider', p.provider);
   if (p.mode === 'run') {{
     parts.push('--strategy', p.strategy, '--max-steps', String(p.max_steps));
@@ -1044,6 +1112,7 @@ async function loadPreset(name) {{
 async function saveConfig() {{
   const payload = gatherPayload();
   delete payload.api_key;
+  delete payload.figma_token;
   const filename = prompt('Tên file JSON lưu cấu hình:', 'qa_config.json');
   if (!filename) return;
   try {{
@@ -1402,6 +1471,7 @@ class WebUiServer:
                             return
                         cfg_obj = dict(body.get("config") or {})
                         cfg_obj.pop("api_key", None)
+                        cfg_obj.pop("figma_token", None)
                         dest = resolve_writable_root() / raw_fn
                         dest.write_text(
                             json.dumps(cfg_obj, ensure_ascii=False, indent=2) + "\n",

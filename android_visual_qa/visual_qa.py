@@ -11,6 +11,14 @@ from .agent import StepRecord
 from .annotator import draw_issue_annotations, get_image_size, normalize_bbox
 from .config import DEFAULT_CHECKLIST_PATH, RunConfig
 from .detectors import compare_with_baseline, detect_pixel_issues, detect_static_ui_issues
+from .figma import (
+    FigmaClient,
+    FigmaError,
+    build_side_by_side,
+    crop_system_bars,
+    format_tokens_for_prompt,
+    load_figma_map,
+)
 from .vlm.base import VlmClient, VlmError
 
 VALID_SEVERITIES = ("critical", "high", "medium", "low")
@@ -38,6 +46,35 @@ CHỈ trả về đúng một JSON object hợp lệ (không thêm chữ ngoài 
       "title": "Tiêu đề ngắn gọn lỗi",
       "description": "Mô tả cụ thể lỗi ở vị trí nào trên màn",
       "suggestion": "Gợi ý sửa ngắn gọn",
+      "bbox": [100, 50, 200, 950]
+    }
+  ]
+}
+"""
+
+FIGMA_QA_SYSTEM_PROMPT = """Bạn là Design QA Lead đối chiếu giao diện ứng dụng Android/Flutter với thiết kế gốc trên Figma.
+Ảnh 1 = Thiết kế gốc từ Figma.
+Ảnh 2 = Ảnh chụp thực tế từ ứng dụng (đã cắt status bar / navigation bar nếu có).
+
+Nguyên tắc:
+1. BỎ QUA dữ liệu động (giờ, ngày, badge count, tên mẫu, avatar), chênh lệch render 1–2px và tỷ lệ khung máy.
+2. BẮT CHẶT sai màu sắc/bề mặt so với Figma & Design Tokens, thiếu/thừa thành phần UI, sai kiểu nút (filled/tonal/outlined), sai độ đậm/cỡ chữ, bo góc, khoảng cách/căn lề rõ rệt, cắt chữ `...` hoặc tràn/đè chữ.
+3. Mọi tọa độ `bbox` `[ymin, xmin, ymax, xmax]` (0..1000) PHẢI trỏ tới vị trí trên **Ảnh 2 (App thực tế)**.
+4. Chấm điểm `fidelity_score` là số nguyên 0–100 (90–100 rất sát Figma, 75–89 lệch nhỏ, 50–74 lệch đáng kể, <50 vỡ/khác hẳn).
+
+CHỈ trả về đúng một JSON object hợp lệ (không thêm chữ ngoài JSON):
+{
+  "screen_name": "Tên màn hình (tiếng Việt)",
+  "overall_status": "pass | warning | fail",
+  "fidelity_score": 88,
+  "screen_summary": "Nhận xét ngắn gọn mức độ bám sát thiết kế Figma",
+  "issues": [
+    {
+      "severity": "critical | high | medium | low",
+      "category": "color | typography | spacing | alignment | missing_element | extra_element | button_style | radius | overflow | truncation | contrast | design_rule",
+      "title": "Tiêu đề ngắn gọn điểm lệch",
+      "description": "So sánh cụ thể Figma vs App thực tế",
+      "suggestion": "Gợi ý chỉnh sửa để khớp Figma",
       "bbox": [100, 50, 200, 950]
     }
   ]
@@ -84,6 +121,9 @@ class ScreenAuditResult:
     profile_name: str = "light"
     diff_path: Path | None = None
     baseline_diff_ratio: float | None = None
+    figma_path: Path | None = None
+    side_by_side_path: Path | None = None
+    fidelity_score: int | None = None
 
     def to_dict(self, base_dir: Path | None = None) -> dict[str, Any]:
         def rel(p: Path | None) -> str | None:
@@ -105,6 +145,9 @@ class ScreenAuditResult:
             "screenshot_path": rel(self.screenshot_path),
             "annotated_path": rel(self.annotated_path),
             "diff_path": rel(self.diff_path),
+            "figma_path": rel(self.figma_path),
+            "side_by_side_path": rel(self.side_by_side_path),
+            "fidelity_score": self.fidelity_score,
             "baseline_diff_ratio": self.baseline_diff_ratio,
             "overall_status": self.overall_status,
             "screen_summary": self.screen_summary,
@@ -537,3 +580,272 @@ class VisualQaAnalyzer:
                 )
             )
         return results
+
+    def compare_with_figma(
+        self,
+        pairs: list[dict[str, Any]],
+        *,
+        crop_top: float = 0.045,
+        crop_bottom: float = 0.035,
+    ) -> list[ScreenAuditResult]:
+        """Compare App screenshots semantically against Figma frames + Design Tokens."""
+        out_dir = Path(self.config.output_dir)
+        annotated_dir = out_dir / "annotated"
+        cropped_dir = out_dir / "cropped"
+        sbs_dir = out_dir / "side_by_side"
+        for d in (annotated_dir, cropped_dir, sbs_dir):
+            d.mkdir(parents=True, exist_ok=True)
+
+        results: list[ScreenAuditResult] = []
+        for idx, pair in enumerate(pairs, start=1):
+            figma_path = Path(pair["figma_path"])
+            app_path = Path(pair["app_path"])
+            screen_name = str(pair.get("screen_name") or app_path.stem.replace("_", " ")).strip()
+            tokens = pair.get("tokens") if isinstance(pair.get("tokens"), dict) else {}
+            theme = "dark" if "dark" in f"{screen_name} {app_path.stem}".lower() else "light"
+            screen_id = f"figma_{idx:02d}_{theme}"
+
+            # Run deterministic pixel anomalies on the actual app screenshot.
+            det_issues: list[VisualIssue] = []
+            if self.config.detectors.enabled:
+                for pi in detect_pixel_issues(app_path, self.config.detectors):
+                    det_issues.append(
+                        VisualIssue(
+                            severity=pi.severity,
+                            category=pi.category,
+                            title=pi.title,
+                            description=pi.description,
+                            suggestion=pi.suggestion,
+                            bbox=pi.bbox,
+                            source=pi.source,
+                        )
+                    )
+
+            # Crop status bar & navigation bar before semantic comparison.
+            app_for_compare = app_path
+            if crop_top > 0.0 or crop_bottom > 0.0:
+                try:
+                    app_for_compare = crop_system_bars(
+                        app_path,
+                        cropped_dir / f"{screen_id}.png",
+                        top_ratio=crop_top,
+                        bottom_ratio=crop_bottom,
+                    )
+                except Exception:
+                    app_for_compare = app_path
+
+            vlm_issues: list[VisualIssue] = []
+            fidelity_score: int | None = None
+            summary = ""
+            explicit_status = ""
+            latency_ms = 0
+            error_msg = ""
+
+            if self.vlm is not None:
+                tokens_block = format_tokens_for_prompt(tokens)
+                prompt_parts = [
+                    f"Màn hình đối chiếu: {screen_name} (theme: {theme})",
+                    "Ảnh 1 = Thiết kế Figma gốc.",
+                    "Ảnh 2 = Ảnh chụp thực tế từ App Android (đã cắt thanh hệ thống trên/dưới nếu bật).",
+                ]
+                if tokens_block:
+                    prompt_parts.append("\n" + tokens_block)
+                prompt_parts.append("\nChecklist đối chiếu Figma:\n" + self.checklist_text)
+                user_prompt = "\n".join(prompt_parts)
+                qa_model = self.config.vlm.qa_model or self.config.vlm.model
+                try:
+                    resp = self.vlm.complete_vision_json(
+                        FIGMA_QA_SYSTEM_PROMPT,
+                        user_prompt,
+                        [figma_path, app_for_compare],
+                        model_override=qa_model,
+                    )
+                    self.total_input_tokens += resp.input_tokens
+                    self.total_output_tokens += resp.output_tokens
+                    latency_ms = resp.latency_ms
+                    data = resp.parsed_json
+                    vlm_issues = _parse_issues(data.get("issues"), source="figma")
+                    screen_name = str(data.get("screen_name") or screen_name).strip()
+                    summary = str(data.get("screen_summary") or "").strip()
+                    explicit_status = str(data.get("overall_status", ""))
+                    raw_score = data.get("fidelity_score")
+                    if raw_score is not None:
+                        try:
+                            fidelity_score = max(0, min(100, int(round(float(raw_score)))))
+                        except (TypeError, ValueError):
+                            fidelity_score = None
+                except VlmError as exc:
+                    error_msg = str(exc)
+                    summary = "Không gọi được VLM để đối chiếu Figma."
+            else:
+                summary = "Chế độ offline (--no-vlm): đã tạo ảnh ghép Side-by-Side & chạy dò pixel."
+
+            merged_issues: list[VisualIssue] = []
+            seen_titles: set[str] = set()
+            for issue in det_issues + vlm_issues:
+                key = issue.title.strip().lower()
+                if key in seen_titles:
+                    continue
+                seen_titles.add(key)
+                merged_issues.append(issue)
+
+            status = _derive_status(explicit_status, merged_issues, [])
+
+            annotated_path: Path | None = None
+            if any(i.bbox is not None for i in merged_issues):
+                try:
+                    annotated_path = draw_issue_annotations(
+                        app_for_compare,
+                        [i.to_dict() for i in merged_issues],
+                        annotated_dir / f"{screen_id}_annotated.png",
+                    )
+                except Exception:
+                    annotated_path = None
+
+            sbs_path: Path | None = None
+            try:
+                sbs_path = build_side_by_side(
+                    figma_path,
+                    annotated_path or app_for_compare,
+                    sbs_dir / f"{screen_id}_sbs.png",
+                )
+            except Exception:
+                sbs_path = None
+
+            results.append(
+                ScreenAuditResult(
+                    screen_id=screen_id,
+                    profile_name="figma",
+                    screen_name=screen_name,
+                    theme=theme,
+                    step_index=idx,
+                    screenshot_path=app_for_compare,
+                    annotated_path=annotated_path,
+                    figma_path=figma_path,
+                    side_by_side_path=sbs_path,
+                    fidelity_score=fidelity_score,
+                    overall_status=status,
+                    screen_summary=summary,
+                    issues=merged_issues,
+                    latency_ms=latency_ms,
+                    error=error_msg,
+                )
+            )
+        return results
+
+
+def resolve_figma_pairs(
+    app_source: Path,
+    *,
+    figma_dir: Path | None = None,
+    figma_urls: list[str] | None = None,
+    figma_map: Path | None = None,
+    figma_token: str = "",
+    cache_dir: Path,
+) -> list[dict[str, Any]]:
+    """Resolve (Figma image + tokens, App screenshot) pairs from map, dir, or Figma URLs."""
+    app_source = Path(app_source)
+    if not app_source.exists():
+        raise FigmaError(f"Không tìm thấy đường dẫn ảnh app: {app_source}")
+
+    if app_source.is_file():
+        app_pngs = [app_source]
+        app_base = app_source.parent
+    else:
+        app_pngs = sorted(
+            p for p in app_source.iterdir() if p.is_file() and p.suffix.lower() == ".png"
+        )
+        app_base = app_source
+
+    if not app_pngs:
+        raise FigmaError(f"Không có file .png nào trong: {app_source}")
+
+    pairs: list[dict[str, Any]] = []
+
+    if figma_map is not None:
+        mappings = load_figma_map(figma_map)
+        client: FigmaClient | None = None
+        for entry in mappings:
+            screen_ref = str(entry.get("screen") or "").strip()
+            if not screen_ref:
+                continue
+            app_path = Path(screen_ref) if Path(screen_ref).is_absolute() else (app_base / screen_ref)
+            if not app_path.exists():
+                continue
+            figma_img_ref = str(entry.get("figma_image") or "").strip()
+            figma_url = str(entry.get("figma_url") or "").strip()
+            if figma_url:
+                if client is None:
+                    client = FigmaClient(token=figma_token)
+                specs = client.fetch_from_urls([figma_url], cache_dir)
+                spec = specs[0]
+                pairs.append(
+                    {
+                        "screen_name": str(entry.get("name") or spec.name),
+                        "figma_path": spec.image_path,
+                        "app_path": app_path,
+                        "tokens": spec.tokens,
+                    }
+                )
+            elif figma_img_ref:
+                fp = Path(figma_img_ref)
+                if not fp.is_absolute():
+                    fp = figma_map.parent / fp
+                if fp.exists():
+                    pairs.append(
+                        {
+                            "screen_name": str(entry.get("name") or app_path.stem),
+                            "figma_path": fp,
+                            "app_path": app_path,
+                            "tokens": {},
+                        }
+                    )
+        if not pairs:
+            raise FigmaError("Không ghép được cặp ảnh nào từ file figma_map.")
+        return pairs
+
+    if figma_urls:
+        client = FigmaClient(token=figma_token)
+        specs = client.fetch_from_urls(figma_urls, cache_dir)
+        for idx, spec in enumerate(specs):
+            if idx >= len(app_pngs):
+                break
+            pairs.append(
+                {
+                    "screen_name": spec.name,
+                    "figma_path": spec.image_path,
+                    "app_path": app_pngs[idx],
+                    "tokens": spec.tokens,
+                }
+            )
+        return pairs
+
+    if figma_dir is not None:
+        fdir = Path(figma_dir)
+        if not fdir.exists() or not fdir.is_dir():
+            raise FigmaError(f"Không tìm thấy thư mục ảnh Figma: {fdir}")
+        fig_pngs = sorted(
+            p for p in fdir.iterdir() if p.is_file() and p.suffix.lower() == ".png"
+        )
+        if not fig_pngs:
+            raise FigmaError(f"Không có file .png nào trong thư mục Figma: {fdir}")
+        by_name = {p.name.lower(): p for p in fig_pngs}
+        by_stem = {p.stem.lower(): p for p in fig_pngs}
+        for idx, app_p in enumerate(app_pngs):
+            match = by_name.get(app_p.name.lower()) or by_stem.get(app_p.stem.lower())
+            if match is None and len(fig_pngs) == len(app_pngs):
+                match = fig_pngs[idx]
+            if match is not None:
+                pairs.append(
+                    {
+                        "screen_name": app_p.stem.replace("_", " "),
+                        "figma_path": match,
+                        "app_path": app_p,
+                        "tokens": {},
+                    }
+                )
+        if not pairs:
+            raise FigmaError("Không tìm thấy ảnh Figma khớp tên (hoặc số lượng) với ảnh app.")
+        return pairs
+
+    raise FigmaError("Cần truyền ít nhất một trong: --figma-dir, --figma-url hoặc --figma-map.")

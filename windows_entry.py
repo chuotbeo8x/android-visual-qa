@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-from android_visual_qa.cli import main
+from android_visual_qa.cli import configure_utf8_stdio, main
 
 
 def _attach_local_platform_tools() -> None:
@@ -24,6 +24,7 @@ def _attach_local_platform_tools() -> None:
 
 
 if __name__ == "__main__":
+    configure_utf8_stdio()
     multiprocessing.freeze_support()
     _attach_local_platform_tools()
     # Double-clicking AndroidVisualQA.exe with no args launches the Visual Control Panel.

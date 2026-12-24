@@ -35,9 +35,21 @@ from .config import (
 )
 from .detectors import DetectorConfig
 from .emulator import EmulatorManager, check_kvm_status, find_emulator_binary
+from .figma import FigmaError, resolve_figma_token
 from .reporter import write_reports
-from .visual_qa import VisualQaAnalyzer, evaluate_quality_gate
+from .visual_qa import VisualQaAnalyzer, evaluate_quality_gate, resolve_figma_pairs
 from .vlm import VlmError, create_vlm_client
+
+
+def configure_utf8_stdio() -> None:
+    """Force UTF-8 stdout/stderr on Windows cp1252 consoles (handles None streams)."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
 
 
 def _add_vlm_args(parser: argparse.ArgumentParser, *, include_baseline: bool = True) -> None:
@@ -153,6 +165,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_cmp.add_argument("--threshold", type=float, default=None, help="Ngưỡng khác biệt pixel (vd: 0.02 = 2%%).")
     p_cmp.add_argument("--no-vlm", action="store_true", help="Chỉ chạy pixel diff + bộ dò lỗi, không gọi VLM.")
     _add_vlm_args(p_cmp, include_baseline=False)
+
+    # figma-compare
+    p_fig = sub.add_parser(
+        "figma-compare",
+        help="Đối chiếu ngữ nghĩa thiết kế giữa App thực tế và Figma (PNG folder hoặc Figma API + Design Tokens).",
+    )
+    p_fig.add_argument("--app-dir", type=Path, required=True, help="Thư mục ảnh chụp app (.png) hoặc 1 file ảnh .png.")
+    p_fig.add_argument("--figma-dir", type=Path, default=None, help="Thư mục ảnh export từ Figma.")
+    p_fig.add_argument("--figma-url", action="append", default=None, help="Link frame Figma có node-id (dùng với FIGMA_TOKEN).")
+    p_fig.add_argument("--figma-map", type=Path, default=None, help="File JSON ánh xạ ảnh app -> Figma URL/PNG.")
+    p_fig.add_argument("--crop-top", type=float, default=0.045, help="Tỷ lệ cắt status bar phía trên (mặc định 0.045).")
+    p_fig.add_argument("--crop-bottom", type=float, default=0.035, help="Tỷ lệ cắt thanh điều hướng phía dưới (mặc định 0.035).")
+    p_fig.add_argument("--package", default=None, help="Tên app hiển thị trên báo cáo.")
+    p_fig.add_argument("--no-vlm", action="store_true", help="Chỉ tạo ảnh Side-by-Side & dò pixel, không gọi VLM.")
+    _add_vlm_args(p_fig, include_baseline=False)
 
     # profiles
     sub.add_parser("profiles", help="Liệt kê các matrix profile và checklist có sẵn.")
@@ -352,6 +379,8 @@ def _cmd_doctor() -> int:
         print(f"[WARN] {exc}")
     if os.environ.get("OPENAI_BASE_URL", "").strip():
         print(f"[INFO] OPENAI_BASE_URL: {os.environ['OPENAI_BASE_URL'].strip()}")
+    figma_ok = bool(resolve_figma_token())
+    print(f"[INFO] Figma API (FIGMA_TOKEN): {'đã đặt' if figma_ok else 'chưa đặt (tùy chọn cho figma-compare từ link)'}")
     return 0
 
 
@@ -495,7 +524,43 @@ def _cmd_compare(config: RunConfig, baseline_dir: Path, current_dir: Path, no_vl
     return 0 if gate_passed else 3
 
 
+def _cmd_figma_compare(
+    config: RunConfig,
+    *,
+    app_dir: Path,
+    figma_dir: Path | None,
+    figma_urls: list[str] | None,
+    figma_map: Path | None,
+    crop_top: float,
+    crop_bottom: float,
+    no_vlm: bool,
+    has_explicit_checklist: bool,
+) -> int:
+    if not has_explicit_checklist:
+        figma_checklist = TOOL_ROOT / "checklists" / "figma_fidelity.md"
+        if figma_checklist.exists():
+            config.checklist_path = figma_checklist
+            config.checklist_paths = [figma_checklist]
+    pairs = resolve_figma_pairs(
+        app_dir,
+        figma_dir=figma_dir,
+        figma_urls=figma_urls,
+        figma_map=figma_map,
+        cache_dir=Path(config.output_dir) / "figma_cache",
+    )
+    vlm = None if no_vlm else create_vlm_client(config.vlm)
+    analyzer = VisualQaAnalyzer(vlm, config)
+    audits = analyzer.compare_with_figma(pairs, crop_top=crop_top, crop_bottom=crop_bottom)
+    gate_passed, gate_msg = evaluate_quality_gate(audits, [], config.fail_on)
+    written = write_reports(
+        config.output_dir, config, None, audits, [], gate_passed=gate_passed, gate_message=gate_msg
+    )
+    _print_summary(written, len(audits), 0, gate_passed, gate_msg)
+    return 0 if gate_passed else 3
+
+
 def main(argv: list[str] | None = None) -> int:
+    configure_utf8_stdio()
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -530,9 +595,21 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_compare(
                 config, args.cmp_baseline_dir, args.current_dir, no_vlm=args.no_vlm
             )
+        if args.command == "figma-compare":
+            return _cmd_figma_compare(
+                config,
+                app_dir=args.app_dir,
+                figma_dir=args.figma_dir,
+                figma_urls=args.figma_url,
+                figma_map=args.figma_map,
+                crop_top=args.crop_top,
+                crop_bottom=args.crop_bottom,
+                no_vlm=args.no_vlm,
+                has_explicit_checklist=bool(args.checklist),
+            )
         parser.error(f"Lệnh không hỗ trợ: {args.command}")
         return 2
-    except (AdbError, VlmError, ValueError, RuntimeError) as exc:
+    except (AdbError, VlmError, FigmaError, ValueError, RuntimeError) as exc:
         print(f"Lỗi: {exc}", file=sys.stderr)
         return 1
 
