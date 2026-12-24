@@ -277,7 +277,12 @@ class TestIosDriver(unittest.TestCase):
 
     def test_web_ui_ios_upload_ipa_and_device_endpoints(self) -> None:
         with _FakeWdaServer(bundle_id="com.example.ipaapp") as wda, tempfile.TemporaryDirectory() as tmp:
-            server = WebUiServer(host="127.0.0.1", port=0, base_output_dir=Path(tmp) / "out")
+            server = WebUiServer(
+                host="127.0.0.1",
+                port=0,
+                base_output_dir=Path(tmp) / "out",
+                ui_platform="ios",
+            )
             url = server.start_in_background()
             try:
                 # 1. Upload .ipa returns platform=ios and extracted Bundle ID
@@ -319,6 +324,76 @@ class TestIosDriver(unittest.TestCase):
                         self.assertEqual(pkgs["packages"], ["com.example.ipaapp", "com.example.other"])
             finally:
                 server.shutdown()
+
+    def test_web_ui_strictly_separates_android_and_ios(self) -> None:
+        import urllib.error
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. Android UI must show .apk / Package name only and reject .ipa uploads
+            srv_android = WebUiServer(
+                host="127.0.0.1",
+                port=0,
+                base_output_dir=Path(tmp) / "out_android",
+                ui_platform="android",
+            )
+            url_a = srv_android.start_in_background()
+            try:
+                with urllib.request.urlopen(f"{url_a}/") as resp:
+                    html_a = resp.read().decode("utf-8")
+                card2_a = html_a.split('id="apk-section"', 1)[1].split('id="flow-section"', 1)[0]
+                self.assertIn(".apk", card2_a)
+                self.assertIn("Package name", card2_a)
+                self.assertNotIn(".ipa", card2_a)
+                self.assertNotIn("Bundle ID", card2_a)
+
+                req_bad_ipa = urllib.request.Request(
+                    f"{url_a}/api/upload-apk",
+                    data=b"PK\x03\x04",
+                    headers={
+                        "X-VQA-Token": srv_android.csrf_token,
+                        "X-Filename": "Wrong.ipa",
+                        "Content-Type": "application/octet-stream",
+                    },
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx_a:
+                    urllib.request.urlopen(req_bad_ipa)
+                self.assertEqual(ctx_a.exception.code, 400)
+            finally:
+                srv_android.shutdown()
+
+            # 2. iOS UI must show .ipa / Bundle ID only and reject .apk uploads
+            srv_ios = WebUiServer(
+                host="127.0.0.1",
+                port=0,
+                base_output_dir=Path(tmp) / "out_ios",
+                ui_platform="ios",
+            )
+            url_i = srv_ios.start_in_background()
+            try:
+                with urllib.request.urlopen(f"{url_i}/") as resp:
+                    html_i = resp.read().decode("utf-8")
+                card2_i = html_i.split('id="apk-section"', 1)[1].split('id="flow-section"', 1)[0]
+                self.assertIn(".ipa", card2_i)
+                self.assertIn("Bundle ID", card2_i)
+                self.assertNotIn(".apk", card2_i)
+                self.assertNotIn("Package name", card2_i)
+
+                req_bad_apk = urllib.request.Request(
+                    f"{url_i}/api/upload-apk",
+                    data=b"PK\x03\x04",
+                    headers={
+                        "X-VQA-Token": srv_ios.csrf_token,
+                        "X-Filename": "Wrong.apk",
+                        "Content-Type": "application/octet-stream",
+                    },
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx_i:
+                    urllib.request.urlopen(req_bad_apk)
+                self.assertEqual(ctx_i.exception.code, 400)
+            finally:
+                srv_ios.shutdown()
 
 
 if __name__ == "__main__":

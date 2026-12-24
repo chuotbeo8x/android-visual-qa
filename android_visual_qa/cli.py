@@ -233,6 +233,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_ui.add_argument("--host", default="127.0.0.1", help="Địa chỉ bind (mặc định 127.0.0.1).")
     p_ui.add_argument("--port", type=int, default=8765, help="Cổng HTTP (mặc định 8765).")
     p_ui.add_argument("--no-browser", action="store_true", help="Không tự mở trình duyệt.")
+    p_ui.add_argument(
+        "--platform",
+        choices=("auto", "android", "ios", "all"),
+        default="auto",
+        help="Chế độ giao diện: auto (Windows/Linux=android, macOS=ios), android, ios, hoặc all.",
+    )
     p_ui.add_argument("--output-root", type=Path, default=None, help="Thư mục gốc lưu kết quả chạy & upload APK.")
 
     # doctor
@@ -653,6 +659,7 @@ def main(argv: list[str] | None = None) -> int:
                 port=args.port,
                 open_browser=not args.no_browser,
                 base_output_dir=args.output_root,
+                ui_platform=None if args.platform == "auto" else args.platform,
             )
 
         config = _build_config_from_args(args)
