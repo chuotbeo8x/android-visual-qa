@@ -132,6 +132,44 @@ def _collect_devices() -> list[dict[str, Any]]:
     return devices
 
 
+def _resolve_online_serial(adb_path: str, explicit_serial: str | None) -> str:
+    if explicit_serial and explicit_serial.strip():
+        return explicit_serial.strip()
+    devices = AdbClient(adb_path=adb_path).list_devices()
+    for serial, state in devices:
+        if state == "device":
+            return serial
+    raise AdbError("Chưa có thiết bị Android nào đang kết nối ở trạng thái device.")
+
+
+def _detect_current_app(serial: str | None = None) -> tuple[str, str]:
+    adb_path = shutil.which("adb")
+    if not adb_path:
+        raise AdbError("Không tìm thấy lệnh adb trong PATH.")
+    target_serial = _resolve_online_serial(adb_path, serial)
+    pkg = AdbClient(serial=target_serial, adb_path=adb_path).get_current_package()
+    return (target_serial, pkg)
+
+
+def _list_device_packages(
+    serial: str | None = None,
+    *,
+    include_system: bool = False,
+) -> tuple[str, list[str], str]:
+    adb_path = shutil.which("adb")
+    if not adb_path:
+        raise AdbError("Không tìm thấy lệnh adb trong PATH.")
+    target_serial = _resolve_online_serial(adb_path, serial)
+    client = AdbClient(serial=target_serial, adb_path=adb_path)
+    packages = client.list_installed_packages(third_party_only=not include_system)
+    current_pkg = ""
+    try:
+        current_pkg = client.get_current_package()
+    except AdbError:
+        pass
+    return (target_serial, packages, current_pkg)
+
+
 def _sanitize_checklist_filename(raw_name: str) -> str:
     raw = (raw_name or "").strip()
     if not raw:
@@ -762,10 +800,28 @@ def _render_ui_html(csrf_token: str) -> str:
       <h2>2. Nguồn ứng dụng / ảnh kiểm tra</h2>
       <div id="apk-section">
         <div class="dropzone" id="apk-drop">
-          Kéo thả file <strong>.apk</strong> vào đây hoặc bấm để chọn từ máy tính
+          Kéo thả file <strong>.apk</strong> vào đây hoặc bấm để chọn (bỏ qua nếu app đã cài sẵn trên điện thoại)
           <input type="file" id="apk-file" accept=".apk" style="display:none">
         </div>
-        <div class="field"><label>Đường dẫn APK</label><input type="text" id="apk_path" placeholder="path/to/app.apk"></div>
+        <div class="field">
+          <label style="display:flex;justify-content:space-between;align-items:center;">
+            <span>Đường dẫn APK (để trống nếu dùng app đã cài sẵn)</span>
+            <button type="button" class="chk-act" onclick="clearApkPath()">Xoá APK</button>
+          </label>
+          <input type="text" id="apk_path" placeholder="path/to/app.apk">
+        </div>
+        <div class="btn-row" style="margin-bottom:8px;">
+          <button type="button" class="btn btn-sm" onclick="detectCurrentApp()">📱 Lấy app đang mở</button>
+          <button type="button" class="btn btn-sm" onclick="loadInstalledPackages()">📋 Quét app đã cài trên máy</button>
+          <label style="display:inline-flex;align-items:center;gap:4px;margin:0;font-weight:500;">
+            <input type="checkbox" id="include-sys-pkgs"> Gồm app hệ thống
+          </label>
+          <span id="pkg-detect-status" style="font-size:12px;color:var(--muted);"></span>
+        </div>
+        <div class="field hidden" id="installed-pkg-wrap">
+          <input type="text" id="pkg-filter" placeholder="Gõ để lọc nhanh package (vd: shopee, bank, vn...)" oninput="renderInstalledPackageOptions()" style="margin-bottom:6px;">
+          <select id="pkg-picker" onchange="pickInstalledPackage()"></select>
+        </div>
         <div class="grid-2">
           <div class="field"><label>Package name</label><input type="text" id="package" value="com.example.app"></div>
           <div class="field"><label>Activity (tuỳ chọn)</label><input type="text" id="activity" placeholder="Tự mở bằng launcher"></div>
@@ -1032,6 +1088,84 @@ async function refreshDevices() {{
   }} catch (e) {{
     alert('Lỗi quét thiết bị: ' + e.message);
   }}
+}}
+
+let INSTALLED_PACKAGES = [];
+let CURRENT_DEVICE_PKG = '';
+
+function clearApkPath() {{
+  document.getElementById('apk_path').value = '';
+  const fi = document.getElementById('apk-file');
+  if (fi) fi.value = '';
+  document.getElementById('apk-drop').innerHTML = 'Kéo thả file <strong>.apk</strong> vào đây hoặc bấm để chọn (bỏ qua nếu app đã cài sẵn trên điện thoại)';
+  updateCliPreview();
+}}
+
+async function detectCurrentApp() {{
+  const statusEl = document.getElementById('pkg-detect-status');
+  const serial = document.getElementById('serial').value.trim();
+  statusEl.textContent = 'Đang đọc app đang mở...';
+  try {{
+    const q = serial ? ('?serial=' + encodeURIComponent(serial)) : '';
+    const data = await api('/api/device/current-app' + q);
+    document.getElementById('package').value = data.package;
+    document.getElementById('activity').value = '';
+    clearApkPath();
+    CURRENT_DEVICE_PKG = data.package;
+    statusEl.textContent = `Đã lấy app đang mở: ${{data.package}} (${{data.serial}})`;
+    updateCliPreview();
+  }} catch (e) {{
+    statusEl.textContent = '';
+    alert('Không lấy được app đang mở: ' + e.message);
+  }}
+}}
+
+async function loadInstalledPackages() {{
+  const statusEl = document.getElementById('pkg-detect-status');
+  const serial = document.getElementById('serial').value.trim();
+  const incSys = document.getElementById('include-sys-pkgs').checked;
+  statusEl.textContent = 'Đang quét danh sách app...';
+  try {{
+    const params = new URLSearchParams();
+    if (serial) params.set('serial', serial);
+    if (incSys) params.set('all', '1');
+    const qs = params.toString();
+    const data = await api('/api/device/packages' + (qs ? ('?' + qs) : ''));
+    INSTALLED_PACKAGES = data.packages || [];
+    CURRENT_DEVICE_PKG = data.current_package || '';
+    document.getElementById('installed-pkg-wrap').classList.remove('hidden');
+    document.getElementById('pkg-filter').value = '';
+    renderInstalledPackageOptions(CURRENT_DEVICE_PKG);
+    statusEl.textContent = `Tìm thấy ${{INSTALLED_PACKAGES.length}} ứng dụng trên ${{data.serial}}.`;
+  }} catch (e) {{
+    statusEl.textContent = '';
+    alert('Không quét được app đã cài: ' + e.message);
+  }}
+}}
+
+function renderInstalledPackageOptions(highlightPkg) {{
+  if (highlightPkg !== undefined) CURRENT_DEVICE_PKG = highlightPkg || '';
+  const kw = (document.getElementById('pkg-filter').value || '').trim().toLowerCase();
+  const filtered = kw
+    ? INSTALLED_PACKAGES.filter(p => p.toLowerCase().includes(kw))
+    : INSTALLED_PACKAGES;
+  const sel = document.getElementById('pkg-picker');
+  const opts = [`<option value="">-- Chọn ứng dụng đã cài (${{filtered.length}}) --</option>`];
+  filtered.forEach(pkg => {{
+    const mark = (CURRENT_DEVICE_PKG && pkg === CURRENT_DEVICE_PKG) ? ' (đang mở)' : '';
+    opts.push(`<option value="${{pkg}}">${{pkg}}${{mark}}</option>`);
+  }});
+  sel.innerHTML = opts.join('');
+}}
+
+function pickInstalledPackage() {{
+  const pkg = document.getElementById('pkg-picker').value;
+  if (!pkg) return;
+  document.getElementById('package').value = pkg;
+  document.getElementById('activity').value = '';
+  clearApkPath();
+  document.getElementById('pkg-detect-status').textContent = `Đã chọn: ${{pkg}}`;
+  updateCliPreview();
 }}
 
 function onProviderChange() {{
@@ -1568,6 +1702,45 @@ class WebUiServer:
                     return
                 if path == "/api/devices":
                     self._send_json({"devices": _collect_devices()})
+                    return
+                if path == "/api/device/current-app":
+                    serial = (qs.get("serial") or [""])[0].strip()
+                    try:
+                        target_serial, pkg = _detect_current_app(serial or None)
+                    except AdbError as exc:
+                        self._send_json({"error": str(exc)}, status=400)
+                        return
+                    if not pkg:
+                        self._send_json(
+                            {
+                                "error": (
+                                    "Không đọc được app đang mở. Hãy mở sáng màn hình và "
+                                    "vào ứng dụng cần test trước."
+                                )
+                            },
+                            status=404,
+                        )
+                        return
+                    self._send_json({"serial": target_serial, "package": pkg})
+                    return
+                if path == "/api/device/packages":
+                    serial = (qs.get("serial") or [""])[0].strip()
+                    include_sys = (qs.get("all") or ["0"])[0].strip().lower() in ("1", "true", "yes")
+                    try:
+                        target_serial, packages, current_pkg = _list_device_packages(
+                            serial or None,
+                            include_system=include_sys,
+                        )
+                    except AdbError as exc:
+                        self._send_json({"error": str(exc)}, status=400)
+                        return
+                    self._send_json(
+                        {
+                            "serial": target_serial,
+                            "current_package": current_pkg,
+                            "packages": packages,
+                        }
+                    )
                     return
                 if path == "/api/checklists":
                     self._send_json({"items": _list_checklists(outer.custom_checklists_dir)})
