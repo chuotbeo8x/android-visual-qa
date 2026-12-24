@@ -8,7 +8,7 @@ from typing import Any
 
 from .adb import LogcatFinding
 from .agent import StepRecord
-from .annotator import draw_issue_annotations, normalize_bbox
+from .annotator import draw_issue_annotations, get_image_size, normalize_bbox
 from .config import DEFAULT_CHECKLIST_PATH, RunConfig
 from .detectors import compare_with_baseline, detect_pixel_issues, detect_static_ui_issues
 from .vlm.base import VlmClient, VlmError
@@ -442,6 +442,11 @@ class VisualQaAnalyzer:
         for idx, step in enumerate(unique_steps, start=1):
             safe_prof = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in step.profile_name)
             screen_id = f"screen_{idx:02d}_{safe_prof}"
+            step_size = (
+                step.screen_size
+                if step.screen_size != (0, 0)
+                else (get_image_size(step.screenshot_path) or screen_size)
+            )
             results.append(
                 self._audit_single(
                     screen_id=screen_id,
@@ -450,7 +455,7 @@ class VisualQaAnalyzer:
                     theme=step.theme,
                     step_index=step.step_index,
                     screenshot_path=step.screenshot_path,
-                    screen_size=screen_size,
+                    screen_size=step_size,
                     density_dpi=density_dpi,
                     logcat_findings=step.logcat_delta_findings,
                     annotated_dir=annotated_dir,
@@ -485,7 +490,7 @@ class VisualQaAnalyzer:
                     theme=theme,
                     step_index=idx,
                     screenshot_path=img_path,
-                    screen_size=None,
+                    screen_size=get_image_size(img_path),
                     density_dpi=420,
                     logcat_findings=[],
                     annotated_dir=annotated_dir,
@@ -523,7 +528,7 @@ class VisualQaAnalyzer:
                     theme=theme,
                     step_index=idx,
                     screenshot_path=img_path,
-                    screen_size=None,
+                    screen_size=get_image_size(img_path),
                     density_dpi=420,
                     logcat_findings=[],
                     annotated_dir=annotated_dir,

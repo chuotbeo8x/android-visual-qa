@@ -345,17 +345,33 @@ class AdbClient:
     def get_screen_size(self) -> tuple[int, int]:
         res = self.run(["shell", "wm", "size"], timeout=10.0, check=False)
         text = res.stdout_text
+        base_size: tuple[int, int] | None = None
         # Prefer Override size when wm size override is active.
         for label in ("Override size:", "Physical size:"):
             for line in text.splitlines():
                 if label in line:
                     match = _SIZE_RE.search(line)
                     if match:
-                        return (int(match.group(1)), int(match.group(2)))
-        match = _SIZE_RE.search(text)
-        if match:
-            return (int(match.group(1)), int(match.group(2)))
-        return (1080, 2400)
+                        base_size = (int(match.group(1)), int(match.group(2)))
+                        break
+            if base_size is not None:
+                break
+        if base_size is None:
+            match = _SIZE_RE.search(text)
+            base_size = (int(match.group(1)), int(match.group(2))) if match else (1080, 2400)
+
+        # Check current rotated/unfolded display size when device supports dumpsys output.
+        disp = self.run(["shell", "dumpsys", "window", "displays"], timeout=10.0, check=False)
+        if disp.returncode == 0 and disp.stdout_text:
+            cur_match = re.search(r"\bcur=(\d+)x(\d+)", disp.stdout_text)
+            if cur_match:
+                cw, ch = int(cur_match.group(1)), int(cur_match.group(2))
+                if cw > 0 and ch > 0:
+                    return (cw, ch)
+            rot_match = re.search(r"mCurrentRotation=(?:ROTATION_)?(90|270)\b", disp.stdout_text)
+            if rot_match and base_size[0] < base_size[1]:
+                return (base_size[1], base_size[0])
+        return base_size
 
     def get_current_package(self) -> str:
         res = self.run(

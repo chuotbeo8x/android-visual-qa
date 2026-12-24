@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .adb import AdbClient, DeviceInfo, LogcatFinding, PerfSnapshot, parse_logcat_issues
-from .annotator import compute_image_dhash, draw_set_of_mark
+from .annotator import compute_image_dhash, draw_set_of_mark, get_image_size
 from .config import RunConfig, TestProfile
 from .ui_tree import UIElement, compute_screen_signature, format_elements_for_prompt, parse_uiautomator_xml
 from .vlm.base import VlmClient, VlmError
@@ -138,6 +139,7 @@ class StepRecord:
     profile_name: str = "light"
     raw_xml: str = ""
     elements: list[UIElement] = field(default_factory=list)
+    screen_size: tuple[int, int] = (0, 0)
 
     def to_dict(self, base_dir: Path | None = None) -> dict[str, Any]:
         def rel(p: Path | None) -> str | None:
@@ -157,6 +159,7 @@ class StepRecord:
             "screen_name": self.screen_name,
             "screen_signature": self.screen_signature,
             "current_package": self.current_package,
+            "screen_size": list(self.screen_size) if self.screen_size != (0, 0) else None,
             "screenshot_path": rel(self.screenshot_path),
             "som_path": rel(self.som_path),
             "elements_count": self.elements_count,
@@ -293,13 +296,27 @@ class ExplorationAgent:
         config: RunConfig,
         *,
         sleep_fn: Any = time.sleep,
+        stop_event: threading.Event | None = None,
+        log_fn: Callable[[str], None] | None = None,
     ) -> None:
         self.adb = adb
         self.vlm = vlm
         self.config = config
         self._sleep = sleep_fn
+        self._stop_event = stop_event
+        self._log_fn = log_fn
         self._video_proc: Any = None
         self._video_remote = "/sdcard/vqa_session.mp4"
+
+    def _log(self, msg: str) -> None:
+        if self._log_fn is not None:
+            try:
+                self._log_fn(msg)
+            except Exception:
+                pass
+
+    def _is_stopped(self) -> bool:
+        return bool(self._stop_event is not None and self._stop_event.is_set())
 
     def _safe_call(self, name: str, *args: Any, **kwargs: Any) -> Any:
         fn = getattr(self.adb, name, None)
@@ -415,14 +432,15 @@ class ExplorationAgent:
         *,
         profile_name: str = "light",
         make_som: bool = True,
-    ) -> tuple[Path, Path | None, list[UIElement], str, str, str]:
+    ) -> tuple[Path, Path | None, list[UIElement], str, str, str, tuple[int, int]]:
         safe_profile = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in profile_name)
         prefix = f"{safe_profile}_" if safe_profile and safe_profile != theme else ""
         shot_path = screenshots_dir / f"step_{step_index:02d}_{prefix}{theme}.png"
         self.adb.screencap(shot_path)
+        actual_size = get_image_size(shot_path) or screen_size
         xml_text = self.adb.dump_ui_xml()
         current_pkg = self.adb.get_current_package() or self.config.package
-        elements = parse_uiautomator_xml(xml_text, screen_size[0], screen_size[1])
+        elements = parse_uiautomator_xml(xml_text, actual_size[0], actual_size[1])
         dhash = compute_image_dhash(shot_path)
         sig = compute_screen_signature(elements, current_pkg, dhash)
 
@@ -433,7 +451,7 @@ class ExplorationAgent:
                 som_path = draw_set_of_mark(shot_path, elements, som_target)
             except Exception:
                 som_path = shot_path
-        return (shot_path, som_path, elements, current_pkg, sig, xml_text)
+        return (shot_path, som_path, elements, current_pkg, sig, xml_text, actual_size)
 
     def _execute_vlm_action(
         self,
@@ -655,10 +673,14 @@ class ExplorationAgent:
 
             # Optional deep-link captures before normal exploration.
             for dl_idx, uri in enumerate(self.config.deep_links, start=1):
+                if self._is_stopped():
+                    result.stop_reason = "user_stopped"
+                    break
+                self._log(f"Mở deep link {dl_idx}: {uri}")
                 self._safe_call("open_deep_link", uri, self.config.package)
                 self._sleep(max(0.8, self.config.step_delay_sec))
                 step_num = len(result.steps) + 1
-                shot_path, som_path, elements, current_pkg, sig, raw_xml = self._capture_step_snapshot(
+                shot_path, som_path, elements, current_pkg, sig, raw_xml, actual_size = self._capture_step_snapshot(
                     screenshots_dir,
                     som_dir,
                     step_num,
@@ -683,13 +705,18 @@ class ExplorationAgent:
                         status="ok",
                         raw_xml=raw_xml,
                         elements=elements,
+                        screen_size=actual_size,
                     )
                 )
 
             start_idx = len(result.steps) + 1
             for offset in range(self.config.max_steps):
+                if self._is_stopped():
+                    self._log("Đã nhận yêu cầu dừng từ người dùng.")
+                    result.stop_reason = "user_stopped"
+                    break
                 step_index = start_idx + offset
-                shot_path, som_path, elements, current_pkg, sig, raw_xml = self._capture_step_snapshot(
+                shot_path, som_path, elements, current_pkg, sig, raw_xml, actual_size = self._capture_step_snapshot(
                     screenshots_dir,
                     som_dir,
                     step_index,
@@ -698,6 +725,7 @@ class ExplorationAgent:
                     profile_name=active_profile.name,
                     make_som=True,
                 )
+                result.screen_size = actual_size
 
                 recent_log = self.adb.dump_logcat(max_lines=400)
                 all_recent = parse_logcat_issues(recent_log, package=self.config.package)
@@ -720,6 +748,7 @@ class ExplorationAgent:
                         tx, ty = allow_el.center
                         self.adb.tap(tx, ty)
                         self._sleep(self.config.step_delay_sec)
+                        self._log(f"[Bước {step_index}] Tự chấp nhận quyền: {allow_el.label}")
                         result.steps.append(
                             StepRecord(
                                 step_index=step_index,
@@ -737,11 +766,13 @@ class ExplorationAgent:
                                 logcat_delta_findings=delta_findings,
                                 raw_xml=raw_xml,
                                 elements=elements,
+                                screen_size=actual_size,
                             )
                         )
                         continue
 
                 if stale_steps >= self.config.max_stale_steps:
+                    self._log(f"[Bước {step_index}] Dừng do lặp {stale_steps} bước không thấy màn mới.")
                     result.steps.append(
                         StepRecord(
                             step_index=step_index,
@@ -759,6 +790,7 @@ class ExplorationAgent:
                             logcat_delta_findings=delta_findings,
                             raw_xml=raw_xml,
                             elements=elements,
+                            screen_size=actual_size,
                         )
                     )
                     result.stop_reason = f"stale_limit ({self.config.max_stale_steps})"
@@ -767,7 +799,7 @@ class ExplorationAgent:
                 if stuck_count >= self.config.max_stuck_steps:
                     recovery = "scroll_down" if stuck_count == self.config.max_stuck_steps else "back"
                     if recovery == "scroll_down":
-                        x1, y1, x2, y2 = self.adb.scroll("scroll_down", screen_size[0], screen_size[1])
+                        x1, y1, x2, y2 = self.adb.scroll("scroll_down", actual_size[0], actual_size[1])
                         flow_step = FlowStep(
                             action_type="scroll",
                             x=x1,
@@ -788,6 +820,7 @@ class ExplorationAgent:
                             note="auto_recovery_back",
                         )
                     self._sleep(self.config.step_delay_sec)
+                    self._log(f"[Bước {step_index}] Tự gỡ kẹt: {recovery}")
                     result.flow_steps.append(flow_step)
                     result.steps.append(
                         StepRecord(
@@ -806,6 +839,7 @@ class ExplorationAgent:
                             logcat_delta_findings=delta_findings,
                             raw_xml=raw_xml,
                             elements=elements,
+                            screen_size=actual_size,
                         )
                     )
                     continue
@@ -813,7 +847,7 @@ class ExplorationAgent:
                 prompt = _build_explore_prompt(
                     mission=self.config.mission,
                     target_package=self.config.package,
-                    screen_size=screen_size,
+                    screen_size=actual_size,
                     step_index=step_index,
                     max_steps=start_idx + self.config.max_steps - 1,
                     current_package=current_pkg,
@@ -838,6 +872,7 @@ class ExplorationAgent:
                     decision = vlm_resp.parsed_json
                     latency_ms = vlm_resp.latency_ms
                 except VlmError as exc:
+                    self._log(f"[Bước {step_index}] Lỗi VLM: {exc}")
                     result.steps.append(
                         StepRecord(
                             step_index=step_index,
@@ -855,6 +890,7 @@ class ExplorationAgent:
                             logcat_delta_findings=delta_findings,
                             raw_xml=raw_xml,
                             elements=elements,
+                            screen_size=actual_size,
                         )
                     )
                     result.stop_reason = f"vlm_error: {exc}"
@@ -864,8 +900,9 @@ class ExplorationAgent:
                 screen_name = str(decision.get("screen_name") or f"Màn {sig[:6]}").strip()
                 reason = str(decision.get("reason") or "").strip()
                 action_desc, flow_step, should_stop, act_status = self._execute_vlm_action(
-                    decision, elements, screen_size, active_profile.theme
+                    decision, elements, actual_size, active_profile.theme
                 )
+                self._log(f"[Bước {step_index}/{start_idx + self.config.max_steps - 1}] {screen_name} ({actual_size[0]}x{actual_size[1]}) → {action_desc}")
                 if flow_step is not None:
                     result.flow_steps.append(flow_step)
 
@@ -887,6 +924,7 @@ class ExplorationAgent:
                         logcat_delta_findings=delta_findings,
                         raw_xml=raw_xml,
                         elements=elements,
+                        screen_size=actual_size,
                     )
                 )
 
@@ -896,11 +934,17 @@ class ExplorationAgent:
             else:
                 result.stop_reason = f"max_steps ({self.config.max_steps})"
 
-            if capture_legacy_dark and self.config.test_dark_mode and not active_profile.dark_mode:
+            if (
+                not self._is_stopped()
+                and capture_legacy_dark
+                and self.config.test_dark_mode
+                and not active_profile.dark_mode
+            ):
+                self._log("Bật Dark mode để chụp kiểm tra tương phản...")
                 self.adb.set_dark_mode(True)
                 self._sleep(max(0.8, self.config.step_delay_sec))
                 dark_idx = len(result.steps) + 1
-                shot_path, som_path, elements, current_pkg, sig, raw_xml = self._capture_step_snapshot(
+                shot_path, som_path, elements, current_pkg, sig, raw_xml, actual_size = self._capture_step_snapshot(
                     screenshots_dir,
                     som_dir,
                     dark_idx,
@@ -925,6 +969,7 @@ class ExplorationAgent:
                         status="ok",
                         raw_xml=raw_xml,
                         elements=elements,
+                        screen_size=actual_size,
                     )
                 )
 
@@ -955,6 +1000,7 @@ class ExplorationAgent:
         step_offset: int = 0,
         flow_label: str = "replay",
     ) -> list[StepRecord]:
+        self._log(f"Đang replay profile '{profile.name}' ({len(flow_steps)} thao tác)...")
         screen_size = self._prepare_device(
             profile=profile,
             install_apk=False,
@@ -962,7 +1008,7 @@ class ExplorationAgent:
         )
         steps: list[StepRecord] = []
         step_num = step_offset + 1
-        shot_path, _, elements, current_pkg, sig, raw_xml = self._capture_step_snapshot(
+        shot_path, _, elements, current_pkg, sig, raw_xml, actual_size = self._capture_step_snapshot(
             screenshots_dir,
             som_dir,
             step_num,
@@ -987,10 +1033,14 @@ class ExplorationAgent:
                 status="ok",
                 raw_xml=raw_xml,
                 elements=elements,
+                screen_size=actual_size,
             )
         )
 
         for fs in flow_steps:
+            if self._is_stopped():
+                self._log("Đã dừng replay theo yêu cầu.")
+                break
             step_num += 1
             if fs.action_type == "tap" and fs.x is not None and fs.y is not None:
                 self.adb.tap(fs.x, fs.y)
@@ -1027,7 +1077,7 @@ class ExplorationAgent:
                 self._safe_call("hide_keyboard")
             self._sleep(max(0.4, fs.wait_sec))
 
-            shot_path, _, elements, current_pkg, sig, raw_xml = self._capture_step_snapshot(
+            shot_path, _, elements, current_pkg, sig, raw_xml, actual_size = self._capture_step_snapshot(
                 screenshots_dir,
                 som_dir,
                 step_num,
@@ -1052,6 +1102,7 @@ class ExplorationAgent:
                     status="ok",
                     raw_xml=raw_xml,
                     elements=elements,
+                    screen_size=actual_size,
                 )
             )
         return steps
@@ -1072,6 +1123,7 @@ class ExplorationAgent:
 
         first = profiles[0]
         try:
+            self._log(f"Khám phá AI trên profile đầu tiên: {first.name}")
             result = self.run_explore(
                 profile=first,
                 install_apk=True,
@@ -1083,6 +1135,9 @@ class ExplorationAgent:
             seen_findings = {(f.kind, f.summary[:100]) for f in result.logcat_findings}
 
             for extra in profiles[1:]:
+                if self._is_stopped():
+                    result.stop_reason = "user_stopped"
+                    break
                 result.profiles_run.append(extra.name)
                 extra_steps = self._replay_flow_steps(
                     result.flow_steps,
@@ -1141,11 +1196,15 @@ class ExplorationAgent:
 
         try:
             if self.config.apk_path is not None:
+                self._log(f"Đang cài APK: {self.config.apk_path.name}")
                 self.adb.install_apk(
                     self.config.apk_path,
                     grant_permissions=self.config.grant_permissions,
                 )
             for idx, profile in enumerate(profiles):
+                if self._is_stopped():
+                    result.stop_reason = "user_stopped"
+                    break
                 new_steps = self._replay_flow_steps(
                     flow_steps,
                     profile=profile,
@@ -1159,11 +1218,15 @@ class ExplorationAgent:
                     result.screen_size = self.adb.get_screen_size()
                     result.device_info = self._safe_call("get_device_info")
 
-            if self.config.test_dark_mode and not any(s.theme == "dark" for s in result.steps):
+            if (
+                not self._is_stopped()
+                and self.config.test_dark_mode
+                and not any(s.theme == "dark" for s in result.steps)
+            ):
                 self.adb.set_dark_mode(True)
                 self._sleep(max(0.8, self.config.step_delay_sec))
                 step_num = len(result.steps) + 1
-                shot_path, _, elements, current_pkg, sig, raw_xml = self._capture_step_snapshot(
+                shot_path, _, elements, current_pkg, sig, raw_xml, actual_size = self._capture_step_snapshot(
                     screenshots_dir,
                     som_dir,
                     step_num,
@@ -1188,6 +1251,7 @@ class ExplorationAgent:
                         status="ok",
                         raw_xml=raw_xml,
                         elements=elements,
+                        screen_size=actual_size,
                     )
                 )
 
@@ -1197,7 +1261,8 @@ class ExplorationAgent:
             result.logcat_path = logcat_path
             result.logcat_findings = findings
             result.unique_screens = len({(s.screen_signature, s.profile_name, s.theme) for s in result.steps})
-            result.stop_reason = "replay_completed"
+            if not result.stop_reason:
+                result.stop_reason = "replay_completed"
             return result
         finally:
             self._restore_device(

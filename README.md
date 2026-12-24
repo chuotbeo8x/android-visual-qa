@@ -24,13 +24,28 @@ Công cụ tự động cài file `.apk` lên **điện thoại Android thật (
 6. **Quality Gate & Báo cáo chuẩn CI**
    - Xuất `report.html` (lọc theo mức độ **và** theo profile, nhãn nguồn lỗi `AI`/`STATIC`/`PIXEL`/`DIFF`, đổi giữa ảnh *Khoanh lỗi / Ảnh gốc / Diff*, dải thông tin thiết bị & hiệu năng), `report.md`, `session.json`, `recorded_flow.json` và **`junit.xml`**.
    - `--fail-on critical|high|medium|low` trả exit code `3` khi vi phạm ngưỡng.
+7. **Bảng điều khiển trực quan (Web UI) & App Windows (`AndroidVisualQA.exe`)**
+   - `python3 -m android_visual_qa ui` mở bảng điều khiển local (`127.0.0.1:8765`, bảo vệ CSRF token, không lưu API key ra file): tự quét điện thoại USB, kéo thả `.apk`, tick chọn Matrix/Checklist/Chiến lược, xem log trực tiếp, nút Dừng an toàn và xem báo cáo HTML ngay trong giao diện.
+   - Đóng gói sẵn file chạy đơn **`AndroidVisualQA.exe`** qua GitHub Actions ([`.github/workflows/build-windows.yml`](.github/workflows/build-windows.yml)) — chỉ cần tải về, đặt thư mục `platform-tools` cạnh `.exe` (nếu máy chưa có `adb`), rồi **nháy đúp** là dùng ngay (hoặc chạy [`Start-Visual-QA.bat`](Start-Visual-QA.bat) nếu máy đã có Python).
+8. **Tự nhận kích thước thực tế khi xoay ngang (`landscape`) & màn gập**
+   - Mỗi bước chụp ảnh đều đọc trực tiếp `width × height` thật từ file PNG `screencap` (kèm fallback đọc `dumpsys window displays`), đảm bảo tọa độ `tap`/`scroll` và `bbox` chuẩn 100% cả khi điện thoại xoay ngang.
 
-## Cài đặt & Kiểm tra
+## Cài đặt & Mở nhanh
 
+### Dùng giao diện trực quan (khuyên dùng)
 ```bash
-python3 -m pip install -r requirements.txt
-# hoặc cài editable: python3 -m pip install -e .
+# Cách 1: Tải AndroidVisualQA-Windows-x64.zip từ GitHub Actions (Build Windows App)
+#         rồi nháy đúp AndroidVisualQA.exe
 
+# Cách 2: Trên Windows có sẵn Python -> nháy đúp Start-Visual-QA.bat
+
+# Cách 3: Dùng lệnh trên Windows / macOS / Linux
+python3 -m pip install -r requirements.txt
+python3 -m android_visual_qa ui
+```
+
+### Kiểm tra môi trường CLI
+```bash
 python3 -m android_visual_qa doctor
 python3 -m android_visual_qa profiles
 ```

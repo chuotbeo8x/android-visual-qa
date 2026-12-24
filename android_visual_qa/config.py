@@ -4,13 +4,30 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from .detectors import DetectorConfig
 
-TOOL_ROOT = Path(__file__).resolve().parent.parent
+
+def resolve_tool_root() -> Path:
+    """Return read-only resource root (PyInstaller _MEIPASS when frozen)."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        return Path(meipass)
+    return Path(__file__).resolve().parent.parent
+
+
+def resolve_writable_root() -> Path:
+    """Return writable base directory (exe folder when frozen, else cwd)."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path.cwd()
+
+
+TOOL_ROOT = resolve_tool_root()
 CHECKLISTS_DIR = TOOL_ROOT / "checklists"
 DEFAULT_CHECKLIST_PATH = CHECKLISTS_DIR / "default.md"
 

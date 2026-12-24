@@ -162,6 +162,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--output", type=Path, default=Path("qa_config.json"), help="Đường dẫn file JSON cần tạo.")
     p_init.add_argument("--preset", choices=("generic", "family_hub"), default="generic", help="Mẫu cấu hình.")
 
+    # ui
+    p_ui = sub.add_parser("ui", help="Mở bảng điều khiển cấu hình trực quan trên trình duyệt (127.0.0.1).")
+    p_ui.add_argument("--host", default="127.0.0.1", help="Địa chỉ bind (mặc định 127.0.0.1).")
+    p_ui.add_argument("--port", type=int, default=8765, help="Cổng HTTP (mặc định 8765).")
+    p_ui.add_argument("--no-browser", action="store_true", help="Không tự mở trình duyệt.")
+    p_ui.add_argument("--output-root", type=Path, default=None, help="Thư mục gốc lưu kết quả chạy & upload APK.")
+
     # doctor
     sub.add_parser("doctor", help="Kiểm tra Python, Pillow, ADB, thiết bị cắm USB, Emulator, KVM và API keys.")
 
@@ -499,6 +506,15 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_profiles()
         if args.command == "init-config":
             return _cmd_init_config(args.output, args.preset)
+        if args.command == "ui":
+            from .web_ui import serve_web_ui
+
+            return serve_web_ui(
+                host=args.host,
+                port=args.port,
+                open_browser=not args.no_browser,
+                base_output_dir=args.output_root,
+            )
 
         config = _build_config_from_args(args)
         if args.command == "run":

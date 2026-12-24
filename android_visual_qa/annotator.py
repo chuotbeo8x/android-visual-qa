@@ -72,6 +72,34 @@ def compute_image_dhash(image_path: Path, hash_size: int = 8) -> str:
     return f"{bits:0{width_hex}x}"
 
 
+def get_image_size(image_path: Path) -> tuple[int, int] | None:
+    """Return actual (width, height) of an image (fast PNG IHDR header fallback)."""
+    path = Path(image_path)
+    if not path.exists():
+        return None
+    try:
+        from PIL import Image  # type: ignore[import-not-found]
+
+        with Image.open(path) as img:
+            w, h = img.size
+            if w > 0 and h > 0:
+                return (int(w), int(h))
+    except Exception:
+        pass
+    try:
+        import struct
+
+        with path.open("rb") as fh:
+            header = fh.read(24)
+        if len(header) >= 24 and header[:8] == b"\x89PNG\r\n\x1a\n" and header[12:16] == b"IHDR":
+            w, h = struct.unpack(">II", header[16:24])
+            if w > 0 and h > 0:
+                return (int(w), int(h))
+    except Exception:
+        pass
+    return None
+
+
 def normalize_bbox(bbox: Any) -> tuple[int, int, int, int] | None:
     """Validate and clamp a [ymin, xmin, ymax, xmax] bbox in 0..1000 space."""
     if not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
