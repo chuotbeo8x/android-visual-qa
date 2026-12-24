@@ -30,14 +30,34 @@ on:
         type: string
         required: false
         default: ''
+      strategy:
+        description: 'Exploration strategy'
+        type: choice
+        options:
+          - breadth
+          - deep
+          - chaos
+          - guided
+        default: breadth
+      matrix:
+        description: 'Comma-separated matrix profiles (e.g. light,dark,large-font,compact)'
+        type: string
+        required: false
+        default: 'light,dark,large-font'
       max_steps:
         description: 'Max exploration steps'
         type: number
         default: 15
-      test_dark_mode:
-        description: 'Capture Dark mode screenshot'
-        type: boolean
-        default: true
+      fail_on:
+        description: 'CI quality gate severity threshold'
+        type: choice
+        options:
+          - none
+          - critical
+          - high
+          - medium
+          - low
+        default: none
       checklist:
         description: 'Checklist path inside this repo'
         type: string
@@ -102,14 +122,18 @@ jobs:
             if [ -n "${{ inputs.model }}" ]; then
               EXTRA_ARGS="$EXTRA_ARGS --model ${{ inputs.model }}"
             fi
-            if [ "${{ inputs.test_dark_mode }}" = "true" ]; then
-              EXTRA_ARGS="$EXTRA_ARGS --test-dark-mode"
+            if [ -n "${{ inputs.matrix }}" ]; then
+              EXTRA_ARGS="$EXTRA_ARGS --matrix ${{ inputs.matrix }}"
             fi
             python3 -m android_visual_qa run \
               --apk target.apk \
               --provider "${{ inputs.provider }}" \
+              --strategy "${{ inputs.strategy }}" \
               --max-steps "${{ inputs.max_steps }}" \
+              --fail-on "${{ inputs.fail_on }}" \
               --checklist "${{ inputs.checklist }}" \
+              --keep-awake \
+              --disable-animations \
               --output output/ci \
               $EXTRA_ARGS
 

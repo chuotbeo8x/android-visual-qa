@@ -181,5 +181,66 @@ class TestAgentAndQa(unittest.TestCase):
             self.assertIn("stale_limit", result.stop_reason)
 
 
+    def test_forbidden_label_guardrail_and_matrix_replay(self) -> None:
+        danger_xml = """<hierarchy>
+          <node class="android.widget.Button" text="Xoá tài khoản" bounds="[20,100][300,180]" clickable="true" />
+        </hierarchy>"""
+        adb = _FakeAdb([("com.giaky.familyhub", danger_xml, (255, 255, 255))])
+        tapped: list[tuple[int, int]] = []
+        adb.tap = lambda x, y: tapped.append((x, y))  # type: ignore[method-assign]
+        adb.set_orientation = lambda o: None  # type: ignore[attr-defined]
+        adb.set_density = lambda d: None  # type: ignore[attr-defined]
+        adb.set_offline = lambda off: None  # type: ignore[attr-defined]
+        adb.set_animations_enabled = lambda e: None  # type: ignore[attr-defined]
+        adb.set_stay_awake = lambda e: None  # type: ignore[attr-defined]
+
+        class _DangerTapVlm(MockVlmClient):
+            def complete_vision_json(self, system_prompt, user_prompt, image_paths, model_override=None):
+                resp = super().complete_vision_json(system_prompt, user_prompt, image_paths, model_override)
+                if self.explore_calls == 1:
+                    resp.parsed_json = {
+                        "screen_name": "Cài đặt",
+                        "action": "tap",
+                        "element_id": 1,
+                        "reason": "test guardrail",
+                        "scenario_updates": [{"scenario": "Mở cài đặt", "status": "pass", "note": "OK"}],
+                    }
+                else:
+                    resp.parsed_json = {"screen_name": "Cài đặt", "action": "done", "reason": "done"}
+                return resp
+
+        from android_visual_qa.config import TestProfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vlm = _DangerTapVlm()
+            cfg = RunConfig(
+                output_dir=Path(tmp) / "out",
+                max_steps=4,
+                step_delay_sec=0.0,
+                strategy="guided",
+                scenarios=["Mở cài đặt"],
+                forbidden_labels=["xoá tài khoản"],
+                matrix_profiles=[
+                    TestProfile(name="light"),
+                    TestProfile(name="dark", dark_mode=True),
+                    TestProfile(name="large-font", font_scale=1.35),
+                ],
+                vlm=VlmConfig(provider="mock"),
+            )
+            agent = ExplorationAgent(adb, vlm, cfg, sleep_fn=lambda _: None)  # type: ignore[arg-type]
+            result = agent.run_matrix()
+
+            # Guardrail blocked tapping "Xoá tài khoản".
+            self.assertEqual(tapped, [])
+            self.assertTrue(any(s.status == "blocked_guardrail" for s in result.steps))
+            self.assertEqual(result.mode, "matrix")
+            self.assertEqual(result.profiles_run, ["light", "dark", "large-font"])
+            # Explore VLM only ran during profile #1 (light), 0 extra calls for dark/large-font.
+            self.assertEqual(vlm.explore_calls, 2)
+            self.assertEqual(result.scenario_results[0]["status"], "pass")
+            self.assertEqual(adb.dark_mode_history[-1], False)
+            self.assertEqual(adb.font_scale_history[-1], None)
+
+
 if __name__ == "__main__":
     unittest.main()

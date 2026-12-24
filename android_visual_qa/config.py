@@ -1,13 +1,18 @@
-"""Configuration dataclasses and environment-based provider detection."""
+"""Configuration dataclasses, test profiles, JSON config loader, and provider detection."""
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
+
+from .detectors import DetectorConfig
 
 TOOL_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CHECKLIST_PATH = TOOL_ROOT / "checklists" / "default.md"
+CHECKLISTS_DIR = TOOL_ROOT / "checklists"
+DEFAULT_CHECKLIST_PATH = CHECKLISTS_DIR / "default.md"
 
 DEFAULT_PACKAGE = "com.example.app"
 DEFAULT_ACTIVITY = ""
@@ -35,6 +40,177 @@ PROVIDER_ENV_VARS: dict[str, tuple[str, ...]] = {
 }
 
 SUPPORTED_PROVIDERS = ("gemini", "claude", "openai", "mock")
+STRATEGY_CHOICES = ("breadth", "deep", "chaos", "guided")
+FAIL_ON_CHOICES = ("none", "critical", "high", "medium", "low")
+
+DEFAULT_FORBIDDEN_LABELS: tuple[str, ...] = (
+    "xoá tài khoản",
+    "xóa tài khoản",
+    "delete account",
+    "factory reset",
+    "đặt lại gốc",
+    "sos",
+    "gọi cấp cứu",
+    "thanh toán",
+    "pay now",
+    "xoá vĩnh viễn",
+    "xóa vĩnh viễn",
+)
+
+
+@dataclass
+class TestProfile:
+    name: str
+    dark_mode: bool = False
+    wm_size: str | None = None
+    density: int | None = None
+    font_scale: float | None = None
+    orientation: str = "portrait"  # "portrait" | "landscape" | "auto"
+    offline: bool = False
+    description: str = ""
+
+    @property
+    def theme(self) -> str:
+        return "dark" if self.dark_mode else "light"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "dark_mode": self.dark_mode,
+            "wm_size": self.wm_size,
+            "density": self.density,
+            "font_scale": self.font_scale,
+            "orientation": self.orientation,
+            "offline": self.offline,
+            "description": self.description,
+        }
+
+
+BUILTIN_PROFILES: dict[str, TestProfile] = {
+    "light": TestProfile(
+        name="light",
+        dark_mode=False,
+        font_scale=1.0,
+        orientation="portrait",
+        description="Chế độ sáng mặc định, cỡ chữ 1.0x, màn dọc.",
+    ),
+    "dark": TestProfile(
+        name="dark",
+        dark_mode=True,
+        font_scale=1.0,
+        orientation="portrait",
+        description="Chế độ tối (kiểm tra tương phản và màu sáng hardcode).",
+    ),
+    "large-font": TestProfile(
+        name="large-font",
+        dark_mode=False,
+        font_scale=1.35,
+        orientation="portrait",
+        description="Cỡ chữ lớn 1.35x (trợ năng / người lớn tuổi).",
+    ),
+    "xl-font": TestProfile(
+        name="xl-font",
+        dark_mode=False,
+        font_scale=1.50,
+        orientation="portrait",
+        description="Cỡ chữ rất lớn 1.50x (stress-test tràn & đè chữ).",
+    ),
+    "dark-large-font": TestProfile(
+        name="dark-large-font",
+        dark_mode=True,
+        font_scale=1.35,
+        orientation="portrait",
+        description="Kết hợp chế độ tối + chữ lớn 1.35x.",
+    ),
+    "compact": TestProfile(
+        name="compact",
+        dark_mode=False,
+        wm_size="720x1280",
+        density=320,
+        orientation="portrait",
+        description="Màn hình điện thoại nhỏ 720x1280 @320dpi.",
+    ),
+    "tablet": TestProfile(
+        name="tablet",
+        dark_mode=False,
+        wm_size="1600x2560",
+        density=320,
+        orientation="portrait",
+        description="Màn hình máy tính bảng 1600x2560 @320dpi.",
+    ),
+    "landscape": TestProfile(
+        name="landscape",
+        dark_mode=False,
+        orientation="landscape",
+        description="Xoay ngang màn hình (kiểm tra header/dialog/keyboard).",
+    ),
+    "offline": TestProfile(
+        name="offline",
+        dark_mode=False,
+        offline=True,
+        orientation="portrait",
+        description="Tắt Wi-Fi/Data để soi trạng thái mất mạng & retry UI.",
+    ),
+}
+
+
+def parse_profile_spec(spec: str) -> TestProfile:
+    """Parse a preset name (e.g. `dark`) or inline spec (`custom:dark=1,font=1.3,size=720x1280`)."""
+    raw = spec.strip()
+    if not raw:
+        raise ValueError("Tên profile rỗng.")
+    if ":" not in raw:
+        key = raw.lower()
+        if key not in BUILTIN_PROFILES:
+            available = ", ".join(sorted(BUILTIN_PROFILES))
+            raise ValueError(f"Profile không tồn tại: {raw!r}. Có sẵn: {available}")
+        p = BUILTIN_PROFILES[key]
+        return TestProfile(**p.to_dict())
+
+    name, opts_str = raw.split(":", 1)
+    name = name.strip() or "custom"
+    profile = TestProfile(name=name)
+    for part in opts_str.split(","):
+        item = part.strip()
+        if not item:
+            continue
+        if "=" not in item:
+            raise ValueError(f"Cú pháp profile không hợp lệ: {item!r} (dùng key=value).")
+        k, v = item.split("=", 1)
+        key = k.strip().lower()
+        val = v.strip()
+        if key in ("dark", "dark_mode"):
+            profile.dark_mode = val.lower() in ("1", "true", "yes", "on")
+        elif key in ("font", "font_scale"):
+            profile.font_scale = float(val)
+        elif key in ("size", "wm_size"):
+            profile.wm_size = val
+        elif key in ("density", "dpi"):
+            profile.density = int(val)
+        elif key in ("orient", "orientation"):
+            norm = val.lower()
+            if norm not in ("portrait", "landscape", "auto"):
+                raise ValueError(f"orientation không hợp lệ: {val!r}")
+            profile.orientation = norm
+        elif key == "offline":
+            profile.offline = val.lower() in ("1", "true", "yes", "on")
+        else:
+            raise ValueError(f"Thuộc tính profile không hỗ trợ: {key!r}")
+    return profile
+
+
+def load_config_file(path: Path) -> dict[str, Any]:
+    """Load a JSON QA config file into a dictionary."""
+    cfg_path = Path(path)
+    if not cfg_path.exists():
+        raise ValueError(f"Không tìm thấy file cấu hình: {cfg_path}")
+    try:
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"File cấu hình JSON không hợp lệ ({cfg_path}): {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"File cấu hình phải là JSON object ({cfg_path}).")
+    return data
 
 
 def detect_provider(explicit: str | None = None) -> str:
@@ -156,14 +332,34 @@ class RunConfig:
     step_delay_sec: float = 1.2
     mission: str = DEFAULT_MISSION
     checklist_path: Path = field(default_factory=lambda: DEFAULT_CHECKLIST_PATH)
+    checklist_paths: list[Path] = field(default_factory=list)
     test_dark_mode: bool = True
     wm_size: str | None = None
+    density: int | None = None
     font_scale: float | None = None
     grant_permissions: bool = True
     max_stuck_steps: int = 3
     max_stale_steps: int = 5
+    strategy: str = "breadth"
+    scenarios: list[str] = field(default_factory=list)
+    forbidden_labels: list[str] = field(default_factory=lambda: list(DEFAULT_FORBIDDEN_LABELS))
+    deep_links: list[str] = field(default_factory=list)
+    matrix_profiles: list[TestProfile] = field(default_factory=list)
+    baseline_dir: Path | None = None
+    fail_on: str = "none"
+    keep_awake: bool = False
+    disable_animations: bool = False
+    record_video: bool = False
+    collect_perf: bool = True
+    clear_data_before_run: bool = False
+    detectors: DetectorConfig = field(default_factory=DetectorConfig)
     vlm: VlmConfig = field(default_factory=VlmConfig)
     emulator: EmulatorConfig = field(default_factory=EmulatorConfig)
+
+    def resolved_checklists(self) -> list[Path]:
+        if self.checklist_paths:
+            return list(self.checklist_paths)
+        return [self.checklist_path]
 
     def to_safe_dict(self) -> dict[str, object]:
         """Serialize run configuration safely for reports and session.json."""
@@ -176,12 +372,26 @@ class RunConfig:
             "max_steps": self.max_steps,
             "step_delay_sec": self.step_delay_sec,
             "mission": self.mission,
-            "checklist_path": str(self.checklist_path),
+            "checklists": [str(p) for p in self.resolved_checklists()],
             "test_dark_mode": self.test_dark_mode,
             "wm_size": self.wm_size,
+            "density": self.density,
             "font_scale": self.font_scale,
             "grant_permissions": self.grant_permissions,
             "max_stuck_steps": self.max_stuck_steps,
             "max_stale_steps": self.max_stale_steps,
+            "strategy": self.strategy,
+            "scenarios": list(self.scenarios),
+            "forbidden_labels": list(self.forbidden_labels),
+            "deep_links": list(self.deep_links),
+            "matrix_profiles": [p.to_dict() for p in self.matrix_profiles],
+            "baseline_dir": str(self.baseline_dir) if self.baseline_dir else None,
+            "fail_on": self.fail_on,
+            "keep_awake": self.keep_awake,
+            "disable_animations": self.disable_animations,
+            "record_video": self.record_video,
+            "collect_perf": self.collect_perf,
+            "clear_data_before_run": self.clear_data_before_run,
+            "detectors": self.detectors.to_dict(),
             "vlm": self.vlm.to_safe_dict(),
         }

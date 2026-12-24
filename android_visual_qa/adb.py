@@ -19,15 +19,21 @@ KEYCODES: dict[str, int] = {
     "enter": 66,
     "delete": 67,
     "tab": 61,
+    "escape": 111,
     "app_switch": 187,
+    "wakeup": 224,
 }
 
 _SIZE_RE = re.compile(r"(\d+)\s*x\s*(\d+)")
+_DENSITY_RE = re.compile(r"(\d+)")
 _FOCUS_PKG_RE = re.compile(
     r"(?:mCurrentFocus|mFocusedApp|topResumedActivity|mResumedActivity)[^\n]*?\s"
     r"([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)/"
 )
 _AAPT_PKG_RE = re.compile(r"package:\s+name='([^']+)'")
+_TOTAL_PSS_RE = re.compile(r"TOTAL(?:\s+PSS)?:\s*(\d+)")
+_JANKY_RE = re.compile(r"Janky frames:\s*(\d+)\s*\(([0-9.]+)%\)")
+_TOTAL_FRAMES_RE = re.compile(r"Total frames rendered:\s*(\d+)")
 
 
 class AdbError(RuntimeError):
@@ -35,8 +41,46 @@ class AdbError(RuntimeError):
 
 
 @dataclass
+class DeviceInfo:
+    serial: str = ""
+    model: str = ""
+    manufacturer: str = ""
+    android_version: str = ""
+    sdk_int: int = 0
+    abi: str = ""
+    screen_size: tuple[int, int] = (1080, 2400)
+    density_dpi: int = 420
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "serial": self.serial,
+            "model": self.model,
+            "manufacturer": self.manufacturer,
+            "android_version": self.android_version,
+            "sdk_int": self.sdk_int,
+            "abi": self.abi,
+            "screen_size": list(self.screen_size),
+            "density_dpi": self.density_dpi,
+        }
+
+
+@dataclass
+class PerfSnapshot:
+    pss_total_mb: float | None = None
+    janky_frames_pct: float | None = None
+    total_frames: int | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "pss_total_mb": self.pss_total_mb,
+            "janky_frames_pct": self.janky_frames_pct,
+            "total_frames": self.total_frames,
+        }
+
+
+@dataclass
 class LogcatFinding:
-    kind: str  # "crash" | "anr" | "flutter_overflow" | "flutter_exception"
+    kind: str  # "crash" | "native_crash" | "anr" | "oom" | "flutter_overflow" | "flutter_exception" | "unhandled_exception" | "strict_mode"
     summary: str
     snippet: str
 
@@ -88,7 +132,7 @@ def escape_adb_input_text(text: str) -> str:
 
 
 def parse_logcat_issues(logcat_text: str, package: str = "") -> list[LogcatFinding]:
-    """Extract crashes, ANRs, Flutter RenderFlex overflows, and widget exceptions."""
+    """Extract crashes, native crashes, ANRs, OOM, StrictMode, and Flutter exceptions."""
     if not logcat_text:
         return []
 
@@ -121,6 +165,19 @@ def parse_logcat_issues(logcat_text: str, package: str = "") -> list[LogcatFindi
                 i += 1
                 continue
 
+        if "Fatal signal " in line or "SIGSEGV" in line or "SIGABRT" in line:
+            block_end = min(len(lines), i + 20)
+            block_text = "\n".join(lines[i:block_end])
+            if not package or package in block_text or "DEBUG" in line or "libc" in line:
+                add_finding("native_crash", line, i, block_end)
+                i += 1
+                continue
+
+        if "OutOfMemoryError" in line:
+            add_finding("oom", line, i, min(len(lines), i + 15))
+            i += 1
+            continue
+
         if "ANR in " in line:
             if not package or package in line:
                 add_finding("anr", line, i, min(len(lines), i + 20))
@@ -141,6 +198,17 @@ def parse_logcat_issues(logcat_text: str, package: str = "") -> list[LogcatFindi
             add_finding("flutter_exception", reason, i, min(len(lines), i + 18))
             i += 1
             continue
+
+        if "Unhandled Exception:" in line:
+            add_finding("unhandled_exception", line, i, min(len(lines), i + 15))
+            i += 1
+            continue
+
+        if "StrictMode policy violation" in line:
+            if not package or package in line or (i + 1 < len(lines) and package in "\n".join(lines[i : i + 10])):
+                add_finding("strict_mode", line, i, min(len(lines), i + 12))
+                i += 1
+                continue
 
         i += 1
 
@@ -413,6 +481,177 @@ class AdbClient:
             timeout=10.0,
             check=False,
         )
+
+    def get_prop(self, name: str) -> str:
+        res = self.run(["shell", "getprop", name], timeout=10.0, check=False)
+        return res.stdout_text.strip() if res.returncode == 0 else ""
+
+    def get_density(self) -> int:
+        res = self.run(["shell", "wm", "density"], timeout=10.0, check=False)
+        text = res.stdout_text
+        for label in ("Override density:", "Physical density:"):
+            for line in text.splitlines():
+                if label in line:
+                    match = _DENSITY_RE.search(line)
+                    if match:
+                        return int(match.group(1))
+        match = _DENSITY_RE.search(text)
+        return int(match.group(1)) if match else 420
+
+    def get_device_info(self) -> DeviceInfo:
+        sdk_raw = self.get_prop("ro.build.version.sdk")
+        sdk_int = int(sdk_raw) if sdk_raw.isdigit() else 0
+        return DeviceInfo(
+            serial=self.serial or "",
+            model=self.get_prop("ro.product.model"),
+            manufacturer=self.get_prop("ro.product.manufacturer"),
+            android_version=self.get_prop("ro.build.version.release"),
+            sdk_int=sdk_int,
+            abi=self.get_prop("ro.product.cpu.abi"),
+            screen_size=self.get_screen_size(),
+            density_dpi=self.get_density(),
+        )
+
+    def ensure_screen_awake(self) -> None:
+        res = self.run(["shell", "dumpsys", "power"], timeout=10.0, check=False)
+        text = res.stdout_text
+        asleep = "mWakefulness=Asleep" in text or "Display Power: state=OFF" in text
+        if asleep:
+            self.keyevent("wakeup")
+            time.sleep(0.4)
+        self.run(["shell", "wm", "dismiss-keyguard"], timeout=10.0, check=False)
+
+    def set_stay_awake(self, enabled: bool) -> None:
+        mode = "usb" if enabled else "false"
+        self.run(["shell", "svc", "power", "stayon", mode], timeout=10.0, check=False)
+
+    def set_density(self, density: int | None) -> None:
+        if density:
+            self.run(["shell", "wm", "density", str(int(density))], timeout=10.0, check=False)
+        else:
+            self.run(["shell", "wm", "density", "reset"], timeout=10.0, check=False)
+
+    def set_orientation(self, orientation: str) -> None:
+        mode = orientation.strip().lower()
+        if mode == "auto":
+            self.run(
+                ["shell", "settings", "put", "system", "accelerometer_rotation", "1"],
+                timeout=10.0,
+                check=False,
+            )
+            return
+        rot = "1" if mode == "landscape" else "0"
+        self.run(
+            ["shell", "settings", "put", "system", "accelerometer_rotation", "0"],
+            timeout=10.0,
+            check=False,
+        )
+        self.run(
+            ["shell", "settings", "put", "system", "user_rotation", rot],
+            timeout=10.0,
+            check=False,
+        )
+
+    def set_animations_enabled(self, enabled: bool) -> None:
+        val = "1" if enabled else "0"
+        for key in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
+            self.run(["shell", "settings", "put", "global", key, val], timeout=10.0, check=False)
+
+    def set_offline(self, offline: bool) -> None:
+        action = "disable" if offline else "enable"
+        self.run(["shell", "svc", "wifi", action], timeout=10.0, check=False)
+        self.run(["shell", "svc", "data", action], timeout=10.0, check=False)
+
+    def long_press(self, x: int, y: int, duration_ms: int = 800) -> None:
+        self.swipe(x, y, x, y, duration_ms=duration_ms)
+
+    def double_tap(self, x: int, y: int) -> None:
+        self.tap(x, y)
+        time.sleep(0.08)
+        self.tap(x, y)
+
+    def is_keyboard_shown(self) -> bool:
+        res = self.run(["shell", "dumpsys", "input_method"], timeout=10.0, check=False)
+        return "mInputShown=true" in res.stdout_text
+
+    def hide_keyboard(self) -> bool:
+        if self.is_keyboard_shown():
+            self.keyevent("back")
+            return True
+        return False
+
+    def open_deep_link(self, uri: str, package: str = "") -> None:
+        args = ["shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", uri]
+        if package:
+            args.append(package)
+        self.run(args, timeout=20.0, check=False)
+
+    def get_perf_snapshot(self, package: str) -> PerfSnapshot:
+        pss_mb: float | None = None
+        janky_pct: float | None = None
+        total_frames: int | None = None
+
+        mem_res = self.run(["shell", "dumpsys", "meminfo", package], timeout=15.0, check=False)
+        if mem_res.returncode == 0:
+            match = _TOTAL_PSS_RE.search(mem_res.stdout_text)
+            if match:
+                pss_mb = round(int(match.group(1)) / 1024.0, 1)
+
+        gfx_res = self.run(["shell", "dumpsys", "gfxinfo", package], timeout=15.0, check=False)
+        if gfx_res.returncode == 0:
+            tf_match = _TOTAL_FRAMES_RE.search(gfx_res.stdout_text)
+            if tf_match:
+                total_frames = int(tf_match.group(1))
+            jk_match = _JANKY_RE.search(gfx_res.stdout_text)
+            if jk_match:
+                janky_pct = float(jk_match.group(2))
+
+        return PerfSnapshot(
+            pss_total_mb=pss_mb,
+            janky_frames_pct=janky_pct,
+            total_frames=total_frames,
+        )
+
+    def start_screenrecord(
+        self, remote_path: str = "/sdcard/vqa_session.mp4", time_limit_sec: int = 180
+    ) -> subprocess.Popen[bytes] | None:
+        cmd = self._base_cmd(include_serial=True) + [
+            "shell",
+            "screenrecord",
+            "--time-limit",
+            str(min(180, max(10, int(time_limit_sec)))),
+            remote_path,
+        ]
+        try:
+            return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            return None
+
+    def stop_screenrecord(
+        self,
+        proc: subprocess.Popen[bytes] | None,
+        remote_path: str,
+        local_dest: Path,
+    ) -> Path | None:
+        if proc is None:
+            return None
+        try:
+            proc.terminate()
+            proc.wait(timeout=8.0)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        # Allow MP4 moov atom flush on device.
+        time.sleep(1.0)
+        local_dest = Path(local_dest)
+        local_dest.parent.mkdir(parents=True, exist_ok=True)
+        pull_res = self.run(["pull", remote_path, str(local_dest)], timeout=60.0, check=False)
+        self.run(["shell", "rm", "-f", remote_path], timeout=10.0, check=False)
+        if pull_res.returncode == 0 and local_dest.exists() and local_dest.stat().st_size > 0:
+            return local_dest
+        return None
 
     def clear_logcat(self) -> None:
         self.run(["logcat", "-c"], timeout=10.0, check=False)

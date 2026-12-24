@@ -1,99 +1,116 @@
-"""CLI entrypoint for android-visual-qa (run, replay, audit, doctor)."""
+"""CLI entrypoint for android-visual-qa (run, replay, audit, compare, profiles, init-config, doctor)."""
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import sys
 from pathlib import Path
+from typing import Any
 
 from .adb import AdbClient, AdbError
 from .agent import ExplorationAgent
 from .config import (
+    BUILTIN_PROFILES,
+    CHECKLISTS_DIR,
     DEFAULT_ACTIVITY,
     DEFAULT_CHECKLIST_PATH,
+    DEFAULT_FORBIDDEN_LABELS,
     DEFAULT_MISSION,
     DEFAULT_PACKAGE,
+    FAIL_ON_CHOICES,
     PROVIDER_ENV_VARS,
+    STRATEGY_CHOICES,
     SUPPORTED_PROVIDERS,
+    TOOL_ROOT,
     EmulatorConfig,
     RunConfig,
+    TestProfile,
     VlmConfig,
     detect_provider,
+    load_config_file,
+    parse_profile_spec,
 )
+from .detectors import DetectorConfig
 from .emulator import EmulatorManager, check_kvm_status, find_emulator_binary
 from .reporter import write_reports
-from .visual_qa import VisualQaAnalyzer
+from .visual_qa import VisualQaAnalyzer, evaluate_quality_gate
 from .vlm import VlmError, create_vlm_client
 
 
-def _add_vlm_args(parser: argparse.ArgumentParser) -> None:
+def _add_vlm_args(parser: argparse.ArgumentParser, *, include_baseline: bool = True) -> None:
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help="File cấu hình JSON (các cờ CLI tường minh sẽ ghi đè giá trị trong file).",
+    )
     parser.add_argument(
         "--provider",
         choices=SUPPORTED_PROVIDERS,
         default=None,
         help="VLM provider (mặc định tự nhận theo biến môi trường).",
     )
-    parser.add_argument("--model", default="", help="Model cho vòng lặp điều hướng.")
-    parser.add_argument("--qa-model", default="", help="Model riêng cho chấm Visual QA.")
+    parser.add_argument("--model", default=None, help="Model cho vòng lặp điều hướng.")
+    parser.add_argument("--qa-model", default=None, help="Model riêng cho chấm Visual QA.")
     parser.add_argument(
         "--checklist",
+        action="append",
         type=Path,
-        default=DEFAULT_CHECKLIST_PATH,
-        help="File Markdown checklist kiểm tra giao diện.",
+        default=None,
+        help="File Markdown checklist (có thể truyền nhiều lần để gộp checklist).",
+    )
+    if include_baseline:
+        parser.add_argument(
+            "--baseline-dir",
+            type=Path,
+            default=None,
+            help="Thư mục ảnh baseline để so sánh hồi quy (visual diff).",
+        )
+    parser.add_argument(
+        "--fail-on",
+        choices=FAIL_ON_CHOICES,
+        default=None,
+        help="Ngưỡng thoát mã lỗi 3 (quality gate cho CI): none|critical|high|medium|low.",
+    )
+    parser.add_argument(
+        "--no-static-checks",
+        action="store_true",
+        help="Tắt bộ dò lỗi tất định static/pixel (touch target, clip, overlap, sọc overflow Flutter).",
     )
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path("output/latest"),
-        help="Thư mục xuất ảnh và báo cáo HTML/Markdown.",
+        default=None,
+        help="Thư mục xuất ảnh và báo cáo HTML/Markdown/JUnit.",
     )
 
 
 def _add_device_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--apk", type=Path, default=None, help="Đường dẫn file .apk cần cài.")
-    parser.add_argument("--package", default=DEFAULT_PACKAGE, help="Android package name.")
-    parser.add_argument("--activity", default=DEFAULT_ACTIVITY, help="Launcher activity.")
+    parser.add_argument("--package", default=None, help="Android package name.")
+    parser.add_argument("--activity", default=None, help="Launcher activity.")
     parser.add_argument("--serial", default=None, help="Serial thiết bị ADB (nếu có nhiều máy).")
     parser.add_argument("--avd", default=None, help="Tên AVD để tự bật headless emulator.")
+    parser.add_argument("--no-headless", action="store_true", help="Hiển thị cửa sổ emulator.")
+    parser.add_argument("--no-accel", action="store_true", help="Chạy emulator không dùng KVM.")
+    parser.add_argument("--test-dark-mode", action="store_true", help="Chụp thêm bước Dark mode.")
     parser.add_argument(
-        "--no-headless",
-        action="store_true",
-        help="Hiển thị cửa sổ emulator thay vì chạy headless.",
-    )
-    parser.add_argument(
-        "--no-accel",
-        action="store_true",
-        help="Chạy emulator không dùng KVM (chỉ dùng khi bất đắc dĩ, rất chậm).",
-    )
-    parser.add_argument(
-        "--test-dark-mode",
-        action="store_true",
-        help="Bật thêm bước chụp ảnh Dark mode để soi tương phản và màu hardcode.",
-    )
-    parser.add_argument(
-        "--wm-size",
+        "--matrix",
         default=None,
-        help="Giả lập kích thước màn hình (ví dụ: 720x1280). Tự reset sau khi chạy.",
+        help="Danh sách profile cách nhau bằng dấu phẩy (vd: light,dark,large-font,compact hoặc custom:dark=1,font=1.3).",
     )
-    parser.add_argument(
-        "--font-scale",
-        type=float,
-        default=None,
-        help="Giả lập cỡ chữ hệ thống (ví dụ: 1.3). Tự reset sau khi chạy.",
-    )
-    parser.add_argument(
-        "--step-delay",
-        type=float,
-        default=1.2,
-        help="Thời gian chờ giữa các thao tác (giây).",
-    )
-    parser.add_argument(
-        "--no-grant-permissions",
-        action="store_true",
-        help="Không tự truyền cờ -g khi cài APK.",
-    )
+    parser.add_argument("--wm-size", default=None, help="Giả lập kích thước màn hình (vd: 720x1280).")
+    parser.add_argument("--density", type=int, default=None, help="Giả lập DPI màn hình (vd: 320).")
+    parser.add_argument("--font-scale", type=float, default=None, help="Giả lập cỡ chữ (vd: 1.35).")
+    parser.add_argument("--step-delay", type=float, default=None, help="Thời gian chờ giữa thao tác (giây).")
+    parser.add_argument("--keep-awake", action="store_true", help="Giữ màn hình luôn sáng khi cắm USB.")
+    parser.add_argument("--disable-animations", action="store_true", help="Tắt animation Android cho ảnh ổn định.")
+    parser.add_argument("--record-video", action="store_true", help="Quay video MP4 phiên test (session.mp4).")
+    parser.add_argument("--clear-data", action="store_true", help="Xoá dữ liệu app trước khi chạy.")
+    parser.add_argument("--no-grant-permissions", action="store_true", help="Không truyền cờ -g khi cài APK.")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -104,42 +121,179 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     # run
-    p_run = sub.add_parser("run", help="Cài APK -> AI tự khám phá -> Chấm Visual QA -> Báo cáo.")
+    p_run = sub.add_parser("run", help="Cài APK -> AI tự khám phá (hoặc matrix) -> Chấm Visual QA -> Báo cáo.")
     _add_device_args(p_run)
     _add_vlm_args(p_run)
-    p_run.add_argument("--max-steps", type=int, default=15, help="Số bước tối đa AI khám phá.")
-    p_run.add_argument("--mission", default=DEFAULT_MISSION, help="Nhiệm vụ khám phá cho AI.")
+    p_run.add_argument("--max-steps", type=int, default=None, help="Số bước tối đa AI khám phá.")
+    p_run.add_argument("--mission", default=None, help="Nhiệm vụ khám phá cho AI.")
+    p_run.add_argument("--strategy", choices=STRATEGY_CHOICES, default=None, help="Chiến lược khám phá.")
+    p_run.add_argument("--scenario", action="append", default=None, help="Kịch bản kiểm tra (dùng với --strategy guided).")
+    p_run.add_argument("--forbid-label", action="append", default=None, help="Từ khoá nhãn cấm bấm (guardrail).")
+    p_run.add_argument("--deep-link", action="append", default=None, help="URI deep link cần mở và chụp trước khi khám phá.")
 
     # replay
-    p_replay = sub.add_parser(
-        "replay", help="Chạy lại recorded_flow.json không tốn token điều hướng, sau đó chấm Visual QA."
-    )
+    p_replay = sub.add_parser("replay", help="Chạy lại recorded_flow.json (0 token điều hướng) -> Chấm Visual QA.")
     p_replay.add_argument("--flow", type=Path, required=True, help="File recorded_flow.json.")
     _add_device_args(p_replay)
     _add_vlm_args(p_replay)
 
     # audit
     p_audit = sub.add_parser("audit", help="Chấm Visual QA trực tiếp trên thư mục ảnh PNG có sẵn.")
-    p_audit.add_argument(
-        "--screenshots-dir",
-        type=Path,
-        required=True,
-        help="Thư mục chứa ảnh .png cần soi lỗi.",
-    )
-    p_audit.add_argument("--package", default=DEFAULT_PACKAGE, help="Tên app hiển thị trên báo cáo.")
+    p_audit.add_argument("--screenshots-dir", type=Path, required=True, help="Thư mục chứa ảnh .png.")
+    p_audit.add_argument("--package", default=None, help="Tên app hiển thị trên báo cáo.")
     p_audit.add_argument("--font-scale", type=float, default=None, help="Ghi chú font_scale nếu có.")
+    p_audit.add_argument("--no-vlm", action="store_true", help="Chỉ chạy bộ dò static/pixel/diff, không gọi VLM.")
     _add_vlm_args(p_audit)
 
+    # compare
+    p_cmp = sub.add_parser("compare", help="So sánh hồi quy giao diện giữa 2 thư mục ảnh baseline và current.")
+    p_cmp.add_argument("--baseline-dir", type=Path, required=True, dest="cmp_baseline_dir", help="Thư mục ảnh gốc.")
+    p_cmp.add_argument("--current-dir", type=Path, required=True, help="Thư mục ảnh mới.")
+    p_cmp.add_argument("--package", default=None, help="Tên app hiển thị trên báo cáo.")
+    p_cmp.add_argument("--threshold", type=float, default=None, help="Ngưỡng khác biệt pixel (vd: 0.02 = 2%%).")
+    p_cmp.add_argument("--no-vlm", action="store_true", help="Chỉ chạy pixel diff + bộ dò lỗi, không gọi VLM.")
+    _add_vlm_args(p_cmp, include_baseline=False)
+
+    # profiles
+    sub.add_parser("profiles", help="Liệt kê các matrix profile và checklist có sẵn.")
+
+    # init-config
+    p_init = sub.add_parser("init-config", help="Tạo nhanh file cấu hình JSON mẫu.")
+    p_init.add_argument("--output", type=Path, default=Path("qa_config.json"), help="Đường dẫn file JSON cần tạo.")
+    p_init.add_argument("--preset", choices=("generic", "family_hub"), default="generic", help="Mẫu cấu hình.")
+
     # doctor
-    sub.add_parser("doctor", help="Kiểm tra môi trường Python, Pillow, ADB, Emulator, KVM và API keys.")
+    sub.add_parser("doctor", help="Kiểm tra Python, Pillow, ADB, thiết bị cắm USB, Emulator, KVM và API keys.")
 
     return parser
+
+
+def _parse_matrix(raw: str | list[str] | None) -> list[TestProfile]:
+    if not raw:
+        return []
+    tokens: list[str] = []
+    if isinstance(raw, list):
+        tokens = [str(x).strip() for x in raw if str(x).strip()]
+    else:
+        # Split on comma only at top level (inline specs use key=val commas after `:`).
+        parts = [p.strip() for p in raw.split(",") if p.strip()]
+        buf = ""
+        for p in parts:
+            if ":" in p or "=" not in p:
+                if buf:
+                    tokens.append(buf)
+                buf = p
+            else:
+                buf = f"{buf},{p}" if buf else p
+        if buf:
+            tokens.append(buf)
+    return [parse_profile_spec(t) for t in tokens]
+
+
+def _build_config_from_args(args: argparse.Namespace) -> RunConfig:
+    file_cfg: dict[str, Any] = load_config_file(args.config) if getattr(args, "config", None) else {}
+
+    def pick(attr: str, key: str, default: Any) -> Any:
+        val = getattr(args, attr, None)
+        if val is not None:
+            return val
+        return file_cfg.get(key, default)
+
+    raw_checklists = getattr(args, "checklist", None)
+    if raw_checklists:
+        checklist_paths = [Path(p) for p in raw_checklists]
+    elif file_cfg.get("checklists"):
+        checklist_paths = [Path(p) for p in file_cfg["checklists"]]
+    elif file_cfg.get("checklist"):
+        checklist_paths = [Path(file_cfg["checklist"])]
+    else:
+        checklist_paths = [DEFAULT_CHECKLIST_PATH]
+
+    raw_matrix = getattr(args, "matrix", None)
+    matrix_profiles = _parse_matrix(raw_matrix if raw_matrix is not None else file_cfg.get("matrix"))
+
+    det_file = file_cfg.get("detectors") or {}
+    detectors = DetectorConfig(
+        enabled=not getattr(args, "no_static_checks", False) and bool(det_file.get("enabled", True)),
+        check_touch_targets=bool(det_file.get("check_touch_targets", True)),
+        min_touch_dp=float(det_file.get("min_touch_dp", 44.0)),
+        check_clipping=bool(det_file.get("check_clipping", True)),
+        check_overlaps=bool(det_file.get("check_overlaps", True)),
+        overlap_ratio_threshold=float(det_file.get("overlap_ratio_threshold", 0.35)),
+        check_missing_labels=bool(det_file.get("check_missing_labels", True)),
+        check_suspicious_text=bool(det_file.get("check_suspicious_text", True)),
+        check_blank_screen=bool(det_file.get("check_blank_screen", True)),
+        check_flutter_overflow_stripes=bool(det_file.get("check_flutter_overflow_stripes", True)),
+        baseline_diff_threshold=float(
+            getattr(args, "threshold", None)
+            if getattr(args, "threshold", None) is not None
+            else det_file.get("baseline_diff_threshold", 0.02)
+        ),
+    )
+
+    vlm_cfg = VlmConfig(
+        provider=str(pick("provider", "provider", "") or ""),
+        model=str(pick("model", "model", "") or ""),
+        qa_model=str(pick("qa_model", "qa_model", "") or ""),
+    )
+    emu_cfg = EmulatorConfig(
+        avd_name=getattr(args, "avd", None) or file_cfg.get("avd"),
+        headless=not getattr(args, "no_headless", False),
+        no_accel=getattr(args, "no_accel", False),
+    )
+
+    forbid_cli = getattr(args, "forbid_label", None)
+    if forbid_cli:
+        forbidden = list(forbid_cli)
+    elif isinstance(file_cfg.get("forbidden_labels"), list):
+        forbidden = [str(x) for x in file_cfg["forbidden_labels"]]
+    else:
+        forbidden = list(DEFAULT_FORBIDDEN_LABELS)
+
+    baseline_val = getattr(args, "cmp_baseline_dir", None) or pick("baseline_dir", "baseline_dir", None)
+    apk_val = pick("apk", "apk_path", None)
+
+    return RunConfig(
+        apk_path=Path(apk_val) if apk_val else None,
+        package=str(pick("package", "package", DEFAULT_PACKAGE)),
+        activity=str(pick("activity", "activity", DEFAULT_ACTIVITY)),
+        serial=pick("serial", "serial", None),
+        output_dir=Path(pick("output", "output_dir", "output/latest")),
+        max_steps=int(pick("max_steps", "max_steps", 15)),
+        step_delay_sec=float(pick("step_delay", "step_delay_sec", 1.2)),
+        mission=str(pick("mission", "mission", DEFAULT_MISSION)),
+        checklist_path=checklist_paths[0],
+        checklist_paths=checklist_paths,
+        test_dark_mode=bool(getattr(args, "test_dark_mode", False) or file_cfg.get("test_dark_mode", False)),
+        wm_size=pick("wm_size", "wm_size", None),
+        density=pick("density", "density", None),
+        font_scale=pick("font_scale", "font_scale", None),
+        grant_permissions=not getattr(args, "no_grant_permissions", False),
+        strategy=str(pick("strategy", "strategy", "breadth")),
+        scenarios=list(getattr(args, "scenario", None) or file_cfg.get("scenarios") or []),
+        forbidden_labels=forbidden,
+        deep_links=list(getattr(args, "deep_link", None) or file_cfg.get("deep_links") or []),
+        matrix_profiles=matrix_profiles,
+        baseline_dir=Path(baseline_val) if baseline_val else None,
+        fail_on=str(pick("fail_on", "fail_on", "none")),
+        keep_awake=bool(getattr(args, "keep_awake", False) or file_cfg.get("keep_awake", False)),
+        disable_animations=bool(
+            getattr(args, "disable_animations", False) or file_cfg.get("disable_animations", False)
+        ),
+        record_video=bool(getattr(args, "record_video", False) or file_cfg.get("record_video", False)),
+        collect_perf=bool(file_cfg.get("collect_perf", True)),
+        clear_data_before_run=bool(
+            getattr(args, "clear_data", False) or file_cfg.get("clear_data_before_run", False)
+        ),
+        detectors=detectors,
+        vlm=vlm_cfg,
+        emulator=emu_cfg,
+    )
 
 
 def _cmd_doctor() -> int:
     print("=== Android Visual QA — Kiểm tra môi trường ===")
     print(f"[OK] Python: {sys.version.split()[0]}")
-
     try:
         import PIL  # type: ignore[import-not-found]
 
@@ -153,8 +307,16 @@ def _cmd_doctor() -> int:
         try:
             devices = AdbClient(adb_path=adb_path).list_devices()
             if devices:
-                formatted = ", ".join(f"{s} ({st})" for s, st in devices)
-                print(f"[OK] Thiết bị ADB kết nối: {formatted}")
+                for serial, state in devices:
+                    extra = ""
+                    if state == "device":
+                        try:
+                            info = AdbClient(serial=serial, adb_path=adb_path).get_device_info()
+                            if info.model or info.android_version:
+                                extra = f" — {info.manufacturer} {info.model}, Android {info.android_version}, {info.abi}, {info.screen_size[0]}x{info.screen_size[1]} @{info.density_dpi}dpi"
+                        except Exception:
+                            pass
+                    print(f"[OK] Thiết bị ADB: {serial} ({state}){extra}")
             else:
                 print("[INFO] Chưa có thiết bị/emulator nào kết nối qua ADB.")
         except AdbError as exc:
@@ -178,8 +340,7 @@ def _cmd_doctor() -> int:
         status = f"đã đặt ({', '.join(present)})" if present else f"chưa đặt ({' / '.join(env_names)})"
         print(f"  - {provider}: {status}")
     try:
-        detected = detect_provider()
-        print(f"[INFO] Provider tự nhận hiện tại: {detected}")
+        print(f"[INFO] Provider tự nhận hiện tại: {detect_provider()}")
     except ValueError as exc:
         print(f"[WARN] {exc}")
     if os.environ.get("OPENAI_BASE_URL", "").strip():
@@ -187,38 +348,57 @@ def _cmd_doctor() -> int:
     return 0
 
 
-def _build_config_from_args(args: argparse.Namespace) -> RunConfig:
-    vlm_cfg = VlmConfig(
-        provider=args.provider or "",
-        model=args.model,
-        qa_model=args.qa_model,
-    )
-    emu_cfg = EmulatorConfig(
-        avd_name=getattr(args, "avd", None),
-        headless=not getattr(args, "no_headless", False),
-        no_accel=getattr(args, "no_accel", False),
-    )
-    return RunConfig(
-        apk_path=getattr(args, "apk", None),
-        package=args.package,
-        activity=getattr(args, "activity", DEFAULT_ACTIVITY),
-        serial=getattr(args, "serial", None),
-        output_dir=args.output,
-        max_steps=getattr(args, "max_steps", 15),
-        step_delay_sec=getattr(args, "step_delay", 1.2),
-        mission=getattr(args, "mission", DEFAULT_MISSION),
-        checklist_path=args.checklist,
-        test_dark_mode=getattr(args, "test_dark_mode", False),
-        wm_size=getattr(args, "wm_size", None),
-        font_scale=getattr(args, "font_scale", None),
-        grant_permissions=not getattr(args, "no_grant_permissions", False),
-        vlm=vlm_cfg,
-        emulator=emu_cfg,
-    )
+def _cmd_profiles() -> int:
+    print("=== Built-in Matrix Profiles ===")
+    for name, p in BUILTIN_PROFILES.items():
+        flags = []
+        if p.dark_mode:
+            flags.append("dark")
+        if p.font_scale and p.font_scale != 1.0:
+            flags.append(f"font={p.font_scale}")
+        if p.wm_size:
+            flags.append(f"size={p.wm_size}")
+        if p.density:
+            flags.append(f"dpi={p.density}")
+        if p.orientation != "portrait":
+            flags.append(f"orient={p.orientation}")
+        if p.offline:
+            flags.append("offline")
+        spec = ", ".join(flags) if flags else "default"
+        print(f"  - {name:16s} [{spec}] — {p.description}")
+    print("\nCú pháp profile tuỳ chỉnh: ten:dark=1,font=1.3,size=720x1280,dpi=320,orient=landscape,offline=1")
+    print("\n=== Checklists có sẵn ===")
+    if CHECKLISTS_DIR.exists():
+        for p in sorted(CHECKLISTS_DIR.glob("*.md")):
+            print(f"  - checklists/{p.name}")
+    print("\n=== Chiến lược điều hướng (--strategy) ===")
+    for s in STRATEGY_CHOICES:
+        print(f"  - {s}")
+    return 0
 
 
-def _print_summary(written: dict[str, Path], audits_count: int, logcat_count: int) -> None:
+def _cmd_init_config(output: Path, preset: str) -> int:
+    src = TOOL_ROOT / "configs" / ("family_hub.json" if preset == "family_hub" else "full_matrix.json")
+    output = Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if src.exists():
+        data = json.loads(src.read_text(encoding="utf-8"))
+        output.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    else:
+        output.write_text(json.dumps(RunConfig().to_safe_dict(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"Đã tạo file cấu hình mẫu tại: {output}")
+    return 0
+
+
+def _print_summary(
+    written: dict[str, Path],
+    audits_count: int,
+    logcat_count: int,
+    gate_passed: bool,
+    gate_message: str,
+) -> None:
     print(f"\nHoàn tất! Đã chấm {audits_count} màn hình ({logcat_count} cảnh báo logcat).")
+    print(f"Quality Gate: {'PASS' if gate_passed else 'FAIL'} — {gate_message}")
     for key, path in written.items():
         print(f"  - {key}: {path}")
 
@@ -228,7 +408,7 @@ def _run_with_optional_emulator(config: RunConfig, mode: str, flow_path: Path | 
 
     def execute(serial: str | None) -> int:
         adb = AdbClient(serial=serial)
-        if config.apk_path and config.package == DEFAULT_PACKAGE:
+        if config.apk_path and (not config.package or config.package == DEFAULT_PACKAGE):
             detected_pkg = adb.detect_package_from_apk(config.apk_path)
             if detected_pkg:
                 config.package = detected_pkg
@@ -237,22 +417,33 @@ def _run_with_optional_emulator(config: RunConfig, mode: str, flow_path: Path | 
         if mode == "replay" and flow_path is not None:
             print(f"[1/2] Đang replay luồng từ {flow_path} (0 token điều hướng)...")
             exploration = agent.run_replay(flow_path)
+        elif config.matrix_profiles:
+            names = ", ".join(p.name for p in config.matrix_profiles)
+            print(f"[1/2] AI khám phá {config.package} & replay matrix [{names}]...")
+            exploration = agent.run_matrix()
         else:
-            print(f"[1/2] AI đang khám phá {config.package} (tối đa {config.max_steps} bước)...")
+            print(f"[1/2] AI đang khám phá {config.package} (tối đa {config.max_steps} bước, chiến lược={config.strategy})...")
             exploration = agent.run_explore()
 
-        print(f"[2/2] Đang chấm Visual QA bằng {config.vlm.provider}/{config.vlm.qa_model}...")
+        print(f"[2/2] Đang chấm Visual QA bằng {config.vlm.provider}/{config.vlm.qa_model} (+ static/pixel checks)...")
+        density_dpi = exploration.device_info.density_dpi if exploration.device_info else 420
         analyzer = VisualQaAnalyzer(vlm, config)
-        audits = analyzer.audit_steps(exploration.steps, exploration.screen_size)
+        audits = analyzer.audit_steps(exploration.steps, exploration.screen_size, density_dpi=density_dpi)
+        exploration.total_input_tokens += analyzer.total_input_tokens
+        exploration.total_output_tokens += analyzer.total_output_tokens
+
+        gate_passed, gate_msg = evaluate_quality_gate(audits, exploration.logcat_findings, config.fail_on)
         written = write_reports(
             config.output_dir,
             config,
             exploration,
             audits,
             exploration.logcat_findings,
+            gate_passed=gate_passed,
+            gate_message=gate_msg,
         )
-        _print_summary(written, len(audits), len(exploration.logcat_findings))
-        return 0
+        _print_summary(written, len(audits), len(exploration.logcat_findings), gate_passed, gate_msg)
+        return 0 if gate_passed else 3
 
     if config.emulator.avd_name:
         print(f"Đang khởi động Android Emulator AVD '{config.emulator.avd_name}'...")
@@ -261,19 +452,40 @@ def _run_with_optional_emulator(config: RunConfig, mode: str, flow_path: Path | 
     return execute(config.serial)
 
 
-def _cmd_audit(config: RunConfig, screenshots_dir: Path) -> int:
+def _cmd_audit(config: RunConfig, screenshots_dir: Path, no_vlm: bool = False) -> int:
     if not screenshots_dir.exists() or not screenshots_dir.is_dir():
         print(f"Lỗi: không tìm thấy thư mục ảnh: {screenshots_dir}", file=sys.stderr)
         return 2
-    vlm = create_vlm_client(config.vlm)
+    vlm = None if no_vlm else create_vlm_client(config.vlm)
     analyzer = VisualQaAnalyzer(vlm, config)
     audits = analyzer.audit_directory(screenshots_dir)
     if not audits:
         print(f"Lỗi: không có file .png nào trong {screenshots_dir}", file=sys.stderr)
         return 2
-    written = write_reports(config.output_dir, config, None, audits, [])
-    _print_summary(written, len(audits), 0)
-    return 0
+    gate_passed, gate_msg = evaluate_quality_gate(audits, [], config.fail_on)
+    written = write_reports(
+        config.output_dir, config, None, audits, [], gate_passed=gate_passed, gate_message=gate_msg
+    )
+    _print_summary(written, len(audits), 0, gate_passed, gate_msg)
+    return 0 if gate_passed else 3
+
+
+def _cmd_compare(config: RunConfig, baseline_dir: Path, current_dir: Path, no_vlm: bool = False) -> int:
+    if not baseline_dir.exists() or not current_dir.exists():
+        print("Lỗi: không tìm thấy thư mục baseline hoặc current.", file=sys.stderr)
+        return 2
+    vlm = None if no_vlm else create_vlm_client(config.vlm)
+    analyzer = VisualQaAnalyzer(vlm, config)
+    audits = analyzer.compare_directories(baseline_dir, current_dir)
+    if not audits:
+        print(f"Lỗi: không có file .png nào trong {current_dir}", file=sys.stderr)
+        return 2
+    gate_passed, gate_msg = evaluate_quality_gate(audits, [], config.fail_on)
+    written = write_reports(
+        config.output_dir, config, None, audits, [], gate_passed=gate_passed, gate_message=gate_msg
+    )
+    _print_summary(written, len(audits), 0, gate_passed, gate_msg)
+    return 0 if gate_passed else 3
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -283,6 +495,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "doctor":
             return _cmd_doctor()
+        if args.command == "profiles":
+            return _cmd_profiles()
+        if args.command == "init-config":
+            return _cmd_init_config(args.output, args.preset)
 
         config = _build_config_from_args(args)
         if args.command == "run":
@@ -293,7 +509,11 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             return _run_with_optional_emulator(config, mode="replay", flow_path=args.flow)
         if args.command == "audit":
-            return _cmd_audit(config, args.screenshots_dir)
+            return _cmd_audit(config, args.screenshots_dir, no_vlm=args.no_vlm)
+        if args.command == "compare":
+            return _cmd_compare(
+                config, args.cmp_baseline_dir, args.current_dir, no_vlm=args.no_vlm
+            )
         parser.error(f"Lệnh không hỗ trợ: {args.command}")
         return 2
     except (AdbError, VlmError, ValueError, RuntimeError) as exc:

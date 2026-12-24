@@ -110,5 +110,73 @@ class TestAdbClient(unittest.TestCase):
         self.assertIn("flutter_exception", kinds)
 
 
+    def test_parse_logcat_extended_patterns(self) -> None:
+        sample = """
+12-23 10:00:01.000  999  999 F libc    : Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR)
+12-23 10:00:02.000  999  999 E AndroidRuntime: java.lang.OutOfMemoryError: Failed to allocate
+12-23 10:00:03.000  999  999 E flutter : [ERROR] Unhandled Exception: StateError: Bad state
+12-23 10:00:04.000  999  999 D StrictMode: StrictMode policy violation for com.example.app
+"""
+        findings = parse_logcat_issues(sample, package="com.example.app")
+        kinds = {f.kind for f in findings}
+        self.assertIn("native_crash", kinds)
+        self.assertIn("oom", kinds)
+        self.assertIn("unhandled_exception", kinds)
+        self.assertIn("strict_mode", kinds)
+
+    def test_device_info_perf_and_real_phone_helpers(self) -> None:
+        recorded: list[list[str]] = []
+
+        def fake_runner(cmd: list[str], timeout: float) -> CommandResult:
+            recorded.append(cmd)
+            joined = " ".join(cmd)
+            if "ro.product.model" in joined:
+                return CommandResult(0, b"Pixel 7\n", b"")
+            if "ro.product.manufacturer" in joined:
+                return CommandResult(0, b"Google\n", b"")
+            if "ro.build.version.release" in joined:
+                return CommandResult(0, b"14\n", b"")
+            if "ro.build.version.sdk" in joined:
+                return CommandResult(0, b"34\n", b"")
+            if "ro.product.cpu.abi" in joined:
+                return CommandResult(0, b"arm64-v8a\n", b"")
+            if "wm density" in joined:
+                return CommandResult(0, b"Physical density: 420\n", b"")
+            if "wm size" in joined:
+                return CommandResult(0, b"Physical size: 1080x2400\n", b"")
+            if "dumpsys power" in joined:
+                return CommandResult(0, b"mWakefulness=Asleep\n", b"")
+            if "dumpsys meminfo" in joined:
+                return CommandResult(0, b"        TOTAL PSS:   102400\n", b"")
+            if "dumpsys gfxinfo" in joined:
+                return CommandResult(0, b"Total frames rendered: 120\nJanky frames: 6 (5.00%)\n", b"")
+            return CommandResult(0, b"", b"")
+
+        adb = AdbClient(serial="R5CT123", adb_path="adb", runner=fake_runner)
+        info = adb.get_device_info()
+        self.assertEqual(info.model, "Pixel 7")
+        self.assertEqual(info.abi, "arm64-v8a")
+        self.assertEqual(info.density_dpi, 420)
+
+        perf = adb.get_perf_snapshot("com.example.app")
+        self.assertEqual(perf.pss_total_mb, 100.0)
+        self.assertEqual(perf.janky_frames_pct, 5.0)
+        self.assertEqual(perf.total_frames, 120)
+
+        adb.ensure_screen_awake()
+        adb.set_orientation("landscape")
+        adb.set_animations_enabled(False)
+        adb.open_deep_link("myapp://settings", "com.example.app")
+        adb.long_press(50, 60, 750)
+        adb.double_tap(50, 60)
+
+        all_cmds = [" ".join(c) for c in recorded]
+        self.assertTrue(any("input keyevent 224" in c for c in all_cmds))
+        self.assertTrue(any("user_rotation 1" in c for c in all_cmds))
+        self.assertTrue(any("window_animation_scale 0" in c for c in all_cmds))
+        self.assertTrue(any("android.intent.action.VIEW -d myapp://settings" in c for c in all_cmds))
+        self.assertTrue(any("input swipe 50 60 50 60 750" in c for c in all_cmds))
+
+
 if __name__ == "__main__":
     unittest.main()

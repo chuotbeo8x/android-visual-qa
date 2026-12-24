@@ -1,0 +1,30 @@
+{
+  "package": "com.example.app",
+  "activity": "",
+  "strategy": "breadth",
+  "max_steps": 20,
+  "step_delay_sec": 1.2,
+  "checklists": [
+    "checklists/default.md",
+    "checklists/accessibility.md",
+    "checklists/strict_release.md"
+  ],
+  "matrix": [
+    "light",
+    "dark",
+    "large-font",
+    "compact",
+    "landscape"
+  ],
+  "fail_on": "high",
+  "keep_awake": true,
+  "disable_animations": true,
+  "record_video": false,
+  "collect_perf": true,
+  "detectors": {
+    "enabled": true,
+    "min_touch_dp": 44.0,
+    "overlap_ratio_threshold": 0.35,
+    "baseline_diff_threshold": 0.02
+  }
+}

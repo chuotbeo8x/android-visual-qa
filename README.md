@@ -1,125 +1,108 @@
 # Android Visual QA
 
-Công cụ tự động cài file `.apk` lên Android Emulator (headless) hoặc thiết bị thật qua `adb`, để Vision LLM (**Gemini**, **Claude**, **OpenAI** hoặc proxy tương thích) tự khám phá các màn hình, bắt lỗi `logcat` (Crash, ANR, Flutter `RenderFlex overflowed`, `EXCEPTION CAUGHT BY`), soi lỗi giao diện theo checklist Markdown và xuất báo cáo **HTML / Markdown / JSON** kèm ảnh khoanh vùng lỗi.
+Công cụ tự động cài file `.apk` lên **điện thoại Android thật (USB)** hoặc **Android Emulator (headless)** qua `adb`, kết hợp **bộ dò lỗi tất định (static XML + pixel + baseline diff)** với **Vision LLM** (**Gemini**, **Claude**, **OpenAI** hoặc proxy tương thích) để khám phá giao diện, bắt crash/ANR/OOM/overflow, chấm nhiều checklist và xuất báo cáo **HTML / Markdown / JUnit XML / JSON**.
 
-## Kiến trúc 4 lớp
+## Tính năng nổi bật
 
-1. **Môi trường & Cài đặt** ([`emulator.py`](android_visual_qa/emulator.py), [`adb.py`](android_visual_qa/adb.py))
-   - Tự bật Android Emulator headless (`-no-window -no-audio -no-boot-anim -gpu swiftshader_indirect`) hoặc kết nối thiết bị/emulator đang chạy.
-   - Kiểm tra `/dev/kvm`, cài APK (`adb install -r -g`), phát hiện lỗi lệch ABI (`INSTALL_FAILED_NO_MATCHING_ABIS`), chụp ảnh có kiểm tra PNG header, thu & phân tích `logcat`.
-2. **Đọc giao diện & Thao tác** ([`ui_tree.py`](android_visual_qa/ui_tree.py), [`annotator.py`](android_visual_qa/annotator.py))
-   - Parse XML `uiautomator dump` cho cả Android View thuần và Flutter `Semantics` (`content-desc`).
-   - Vẽ **Set-of-Mark** (đánh số phần tử trực tiếp lên ảnh) để VLM bấm chính xác; fallback sang tọa độ chuẩn hóa `x_norm/y_norm` khi màn hình Flutter ít node semantics.
-   - Tính chữ ký màn hình kết hợp UI tree + perceptual dHash để chống lặp.
-3. **Não AI** ([`vlm/`](android_visual_qa/vlm/), [`agent.py`](android_visual_qa/agent.py), [`visual_qa.py`](android_visual_qa/visual_qa.py))
-   - Hỗ trợ đa provider qua biến môi trường (thuần `urllib` stdlib, không cần cài SDK nặng): **Gemini** (gửi key qua header `x-goog-api-key`), **Claude**, **OpenAI** (hỗ trợ `OPENAI_BASE_URL` cho OpenRouter/vLLM/proxy) và **Mock** (offline).
-   - Tự chấp nhận hộp thoại quyền Android, tự gỡ kẹt khi lặp màn (`scroll_down` / `back` / dừng an toàn).
-   - Hỗ trợ chế độ **`replay`** đọc lại `recorded_flow.json` không tốn token điều hướng.
-   - Hỗ trợ chuyển **Dark mode**, đổi `wm size` và `font_scale` (luôn tự khôi phục trong `finally:`).
-   - Chấm lỗi theo [`checklists/default.md`](checklists/default.md) (có thêm ví dụ thực tế [`checklists/family_hub.md`](checklists/family_hub.md)) và khoanh vùng `bbox` theo mức độ nghiêm trọng.
-4. **Báo cáo** ([`reporter.py`](android_visual_qa/reporter.py))
-   - Xuất `report.html` (tự chứa, mở offline được, lọc theo mức độ, đổi ảnh gốc/khoanh lỗi), `report.md`, `session.json`, `recorded_flow.json`, `logcat.txt`.
+1. **Chạy trực tiếp trên điện thoại thật hoặc Emulator**
+   - Tự đánh thức màn hình (`ensure_screen_awake`), giữ sáng khi cắm USB (`--keep-awake`), tắt animation (`--disable-animations`), quay video MP4 (`--record-video`), thu thông tin máy + RAM PSS + Janky frames % (`dumpsys meminfo/gfxinfo`).
+   - Hỗ trợ đầy đủ cử chỉ: `tap`, `long_press`, `double_tap`, `input_text`, `scroll_*`, `hide_keyboard`, `enter`, `back`, `open_deep_link`.
+2. **Ma trận kiểm thử đa chế độ (`--matrix`) — tốn token đúng 1 lần**
+   - AI khám phá 1 lần ở profile đầu (vd `light`), sau đó tự **replay không tốn token** qua các profile còn lại (`dark`, `large-font`, `xl-font`, `dark-large-font`, `compact`, `tablet`, `landscape`, `offline` hoặc profile tuỳ chỉnh dạng `custom:dark=1,font=1.3,size=720x1280,orient=landscape`).
+   - Mọi cài đặt thiết bị (`dark_mode`, `wm size`, `density`, `font_scale`, `orientation`, `offline`, `animations`, `stay_awake`) luôn tự khôi phục trong `finally:`.
+3. **Bộ dò lỗi tất định (Static + Pixel + Baseline Diff) — không phụ thuộc AI**
+   - **Static XML**: vùng chạm nhỏ (`< 44dp`), phần tử tràn/bị cắt ngoài màn hình, hai nút bấm chồng lấp, nút thiếu nhãn trợ năng (TalkBack), chuỗi lỗi rò rỉ (`NaN`, `undefined`, `Instance of '...'`, `null`, `TODO:`, `Lorem ipsum`, `%s`, `{0}`).
+   - **Pixel**: màn hình trắng/đen/trống bất thường, **dải sọc vàng-đen Flutter `RenderFlex overflow`** (kèm bounding box chính xác).
+   - **Logcat mở rộng**: `FATAL EXCEPTION`, `Fatal signal / SIGSEGV / SIGABRT`, `ANR`, `OutOfMemoryError`, `StrictMode`, `RenderFlex overflowed`, `EXCEPTION CAUGHT BY`, `Unhandled Exception`.
+   - **Baseline Diff (`compare` / `--baseline-dir`)**: tạo ảnh diff tím magenta, gửi cả ảnh baseline + ảnh mới cho VLM phân tích hồi quy.
+4. **4 chiến lược khám phá (`--strategy`) & Guardrail an toàn**
+   - `breadth` (quét rộng mọi tab), `deep` (mở form/sheet/chi tiết sâu), `chaos` (thử stress dễ crash), `guided` (theo `--scenario` có bảng PASS/FAIL).
+   - Guardrail lập trình `--forbid-label` chặn cứng việc bấm các nút nguy hiểm (*xoá tài khoản, SOS, thanh toán, xoá vĩnh viễn...*) ngay cả khi AI lỡ chọn.
+5. **Đa Checklist & File cấu hình JSON**
+   - Truyền `--checklist` nhiều lần để gộp các checklist (`checklists/default.md`, `checklists/accessibility.md`, `checklists/strict_release.md`, `checklists/family_hub.md`).
+   - Hỗ trợ `--config configs/family_hub.json` (cờ CLI tường minh luôn ghi đè file JSON).
+6. **Quality Gate & Báo cáo chuẩn CI**
+   - Xuất `report.html` (lọc theo mức độ **và** theo profile, nhãn nguồn lỗi `AI`/`STATIC`/`PIXEL`/`DIFF`, đổi giữa ảnh *Khoanh lỗi / Ảnh gốc / Diff*, dải thông tin thiết bị & hiệu năng), `report.md`, `session.json`, `recorded_flow.json` và **`junit.xml`**.
+   - `--fail-on critical|high|medium|low` trả exit code `3` khi vi phạm ngưỡng.
 
-## Cài đặt & Kiểm tra môi trường
-
-Yêu cầu Python 3.10+ và `Pillow`:
+## Cài đặt & Kiểm tra
 
 ```bash
 python3 -m pip install -r requirements.txt
-# hoặc cài dạng package editable (có lệnh `android-visual-qa`):
-# python3 -m pip install -e .
+# hoặc cài editable: python3 -m pip install -e .
 
 python3 -m android_visual_qa doctor
+python3 -m android_visual_qa profiles
 ```
 
 ## Cấu hình Vision LLM
 
 ```bash
-# Gemini (mặc định nếu có GEMINI_API_KEY / GOOGLE_API_KEY)
-export VLM_PROVIDER=gemini
-export GEMINI_API_KEY="your-key"
-
-# Claude
-export VLM_PROVIDER=claude
-export ANTHROPIC_API_KEY="your-key"
-
-# OpenAI hoặc proxy tương thích OpenAI (OpenRouter, vLLM...)
-export VLM_PROVIDER=openai
-export OPENAI_API_KEY="your-key"
-# export OPENAI_BASE_URL="https://openrouter.ai/api/v1"
-
-# Tuỳ chọn model riêng cho điều hướng và chấm Visual QA
-# export VLM_MODEL="gemini-2.5-flash"
-# export VLM_QA_MODEL="gemini-2.5-pro"
+export GEMINI_API_KEY="your-key"      # hoặc ANTHROPIC_API_KEY / OPENAI_API_KEY
+# tuỳ chọn: export VLM_PROVIDER=gemini | claude | openai
+# tuỳ chọn: export OPENAI_BASE_URL="https://openrouter.ai/api/v1"
+# tuỳ chọn: export VLM_MODEL="gemini-2.5-flash"  VLM_QA_MODEL="gemini-2.5-pro"
 ```
 
-> API key không bao giờ được đưa vào URL query string, log, `session.json`, `report.md` hay `report.html`.
+## Ví dụ sử dụng
 
-## Cách sử dụng
+### 1. Tạo config mẫu & chạy matrix trên điện thoại thật / emulator
+```bash
+python3 -m android_visual_qa init-config --preset family_hub --output qa_config.json
+python3 -m android_visual_qa run --config qa_config.json --apk path/to/app.apk
+```
 
-### 1. AI tự khám phá + Chấm Visual QA (`run`)
-
+Hoặc chạy trực tiếp bằng cờ CLI:
 ```bash
 python3 -m android_visual_qa run \
-  --apk path/to/app-debug.apk \
+  --apk path/to/app.apk \
   --package com.example.app \
-  --max-steps 15 \
-  --test-dark-mode \
-  --output output/latest
+  --strategy deep \
+  --matrix light,dark,large-font,compact \
+  --checklist checklists/default.md \
+  --checklist checklists/accessibility.md \
+  --deep-link myapp://settings \
+  --keep-awake --disable-animations --record-video \
+  --fail-on high \
+  --output output/full_qa
 ```
 
-Tự khởi động headless AVD trên máy có KVM, kèm giả lập màn nhỏ & chữ to:
-
-```bash
-python3 -m android_visual_qa run \
-  --avd Pixel_6_API_34 \
-  --apk path/to/app-debug.apk \
-  --package com.example.app \
-  --checklist checklists/family_hub.md \
-  --test-dark-mode \
-  --wm-size 720x1280 \
-  --font-scale 1.25
-```
-
-### 2. Chạy lại luồng cố định tiết kiệm token (`replay`)
-
-Sau lần `run` đầu tiên sẽ có `recorded_flow.json`. Các lần hồi quy sau chỉ replay bằng ADB (0 lần gọi VLM để click), sau đó mới gửi bộ ảnh mới cho VLM soi lỗi:
-
+### 2. Replay luồng cố định tiết kiệm token
 ```bash
 python3 -m android_visual_qa replay \
-  --flow output/latest/recorded_flow.json \
-  --apk path/to/app-debug.apk \
-  --package com.example.app \
-  --test-dark-mode \
-  --output output/regression
+  --flow output/full_qa/recorded_flow.json \
+  --apk path/to/app_v2.apk \
+  --matrix light,dark,large-font \
+  --baseline-dir output/full_qa/screenshots \
+  --fail-on high
 ```
 
-### 3. Chấm lại thư mục ảnh PNG có sẵn (`audit`)
+### 3. So sánh hồi quy 2 thư mục ảnh (`compare`) — không cần emulator
+```bash
+python3 -m android_visual_qa compare \
+  --baseline-dir path/to/v1_screenshots \
+  --current-dir path/to/v2_screenshots \
+  --no-vlm \
+  --fail-on high \
+  --output output/diff_report
+```
 
-Không cần emulator/ADB — phù hợp khi muốn đổi checklist hoặc so sánh model khác:
-
+### 4. Chấm lại thư mục ảnh PNG (`audit`)
 ```bash
 python3 -m android_visual_qa audit \
   --screenshots-dir path/to/screenshots \
-  --provider claude \
-  --output output/reaudit
+  --checklist checklists/default.md \
+  --checklist checklists/strict_release.md \
+  --provider claude
 ```
 
-## Lưu ý về kiến trúc CPU (ABI) của APK
-
-Android Emulator trên máy Linux/VPS/CI KVM thường chạy **`x86_64`**. Nếu APK chỉ đóng gói `arm64-v8a` sẽ gặp lỗi `INSTALL_FAILED_NO_MATCHING_ABIS`. Với ứng dụng Flutter, hãy build bản hỗ trợ `x86_64`:
-
+## Lưu ý ABI cho Emulator
+Emulator Linux/CI KVM thường chạy `x86_64`, còn điện thoại thật chạy `arm64-v8a`. Nếu gặp `INSTALL_FAILED_NO_MATCHING_ABIS` với app Flutter, build bản debug cho emulator bằng:
 ```bash
 flutter build apk --debug --target-platform android-x64
 ```
 
-## Chạy trên GitHub Actions
-
-- [`.github/workflows/ci.yml`](.github/workflows/ci.yml): tự chạy unit test và `doctor` trên mỗi lần push/PR.
-- [`.github/workflows/visual-qa.yml`](.github/workflows/visual-qa.yml): chạy tay qua **Actions → Run Android Visual QA**, truyền `apk_url` và chọn `provider` (cần thêm Secret `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` hoặc `OPENAI_API_KEY`). Báo cáo tải về ở artifact `android-visual-qa-report`.
-
 ## Unit tests
-
 ```bash
 python3 -m unittest discover -s tests -v
 ```

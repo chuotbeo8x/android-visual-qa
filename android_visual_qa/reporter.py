@@ -1,10 +1,11 @@
-"""Layer 4 Reporting: standalone HTML, Markdown, session.json, and recorded_flow.json."""
+"""Layer 4 Reporting: standalone HTML, Markdown, JUnit XML, session.json, and recorded_flow.json."""
 
 from __future__ import annotations
 
 import html
 import json
 import shutil
+import xml.etree.ElementTree as ET
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,13 +14,21 @@ from typing import Any
 from .adb import LogcatFinding
 from .agent import ExplorationResult
 from .config import RunConfig
-from .visual_qa import ScreenAuditResult
+from .visual_qa import FATAL_LOGCAT_KINDS, ScreenAuditResult
 
 _SEVERITY_LABELS = {
     "critical": "Nghiêm trọng",
     "high": "Cao",
     "medium": "Trung bình",
     "low": "Thấp",
+}
+
+_SOURCE_LABELS = {
+    "vlm": "AI",
+    "static": "STATIC",
+    "pixel": "PIXEL",
+    "diff": "DIFF",
+    "logcat": "LOGCAT",
 }
 
 
@@ -45,9 +54,11 @@ def _compute_stats(
     logcat_findings: list[LogcatFinding],
 ) -> dict[str, int]:
     counts: Counter[str] = Counter()
+    source_counts: Counter[str] = Counter()
     for audit in audits:
         for issue in audit.issues:
             counts[issue.severity] += 1
+            source_counts[issue.source] += 1
     return {
         "screens": len(audits),
         "screens_pass": sum(1 for a in audits if a.overall_status == "pass"),
@@ -58,8 +69,69 @@ def _compute_stats(
         "high": counts["high"],
         "medium": counts["medium"],
         "low": counts["low"],
+        "source_vlm": source_counts["vlm"],
+        "source_static": source_counts["static"],
+        "source_pixel": source_counts["pixel"],
+        "source_diff": source_counts["diff"],
         "logcat_findings": len(logcat_findings),
     }
+
+
+def _build_junit_xml(
+    config: RunConfig,
+    exploration: ExplorationResult | None,
+    audits: list[ScreenAuditResult],
+    logcat_findings: list[LogcatFinding],
+) -> str:
+    suite = ET.Element("testsuite")
+    suite.set("name", f"android-visual-qa.{config.package}")
+    total_tests = len(audits) + (1 if logcat_findings else 0) + (
+        len(exploration.scenario_results) if exploration and exploration.scenario_results else 0
+    )
+    failures = 0
+
+    for audit in audits:
+        tc = ET.SubElement(suite, "testcase")
+        tc.set("classname", f"{config.package}.{audit.profile_name}")
+        tc.set("name", f"{audit.screen_id}: {audit.screen_name}")
+        tc.set("time", f"{audit.latency_ms / 1000.0:.3f}")
+        if audit.overall_status == "fail":
+            failures += 1
+            fail = ET.SubElement(tc, "failure")
+            fail.set("message", f"{len(audit.issues)} issues on {audit.screen_name}")
+            details = [
+                f"[{i.source.upper()}/{i.severity.upper()}] {i.title}: {i.description}"
+                for i in audit.issues
+            ]
+            fail.text = "\n".join(details) if details else audit.error
+
+    if exploration and exploration.scenario_results:
+        for sc in exploration.scenario_results:
+            tc = ET.SubElement(suite, "testcase")
+            tc.set("classname", f"{config.package}.scenarios")
+            tc.set("name", sc.get("scenario", "scenario"))
+            if sc.get("status") in ("fail", "blocked"):
+                failures += 1
+                fail = ET.SubElement(tc, "failure")
+                fail.set("message", f"Scenario {sc.get('status')}")
+                fail.text = sc.get("note", "")
+
+    if logcat_findings:
+        fatal = [f for f in logcat_findings if f.kind in FATAL_LOGCAT_KINDS]
+        tc = ET.SubElement(suite, "testcase")
+        tc.set("classname", f"{config.package}.logcat")
+        tc.set("name", "Runtime stability (crash/ANR/OOM)")
+        if fatal:
+            failures += 1
+            fail = ET.SubElement(tc, "failure")
+            fail.set("message", f"{len(fatal)} fatal logcat findings")
+            fail.text = "\n\n".join(f"[{f.kind.upper()}] {f.summary}\n{f.snippet}" for f in fatal)
+
+    suite.set("tests", str(total_tests))
+    suite.set("failures", str(failures))
+    suite.set("errors", "0")
+    ET.indent(suite, space="  ")
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(suite, encoding="unicode") + "\n"
 
 
 def _build_markdown(
@@ -69,19 +141,41 @@ def _build_markdown(
     audits: list[ScreenAuditResult],
     logcat_findings: list[LogcatFinding],
     stats: dict[str, int],
-    image_map: dict[str, tuple[str | None, str | None]],
+    image_map: dict[str, tuple[str | None, str | None, str | None]],
+    gate_passed: bool,
+    gate_message: str,
 ) -> str:
+    gate_badge = "PASS" if gate_passed else "FAIL"
     lines: list[str] = [
         "# Báo cáo Visual QA — Android AI Tester",
         "",
         f"- **Thời gian**: {generated_at}",
         f"- **Ứng dụng**: `{config.package}`",
         f"- **Provider / Model**: `{config.vlm.provider}` / `{config.vlm.model}` (QA: `{config.vlm.qa_model}`)",
+        f"- **Quality Gate**: **{gate_badge}** — {gate_message}",
     ]
     if exploration is not None:
         lines.append(
-            f"- **Chế độ chạy**: `{exploration.mode}` | **Kích thước màn**: `{exploration.screen_size[0]}x{exploration.screen_size[1]}` | **Dừng vì**: `{exploration.stop_reason}`"
+            f"- **Chế độ chạy**: `{exploration.mode}` | **Chiến lược**: `{config.strategy}` | "
+            f"**Kích thước màn**: `{exploration.screen_size[0]}x{exploration.screen_size[1]}` | **Dừng vì**: `{exploration.stop_reason}`"
         )
+        if exploration.profiles_run:
+            lines.append(f"- **Profiles**: `{', '.join(exploration.profiles_run)}`")
+        if exploration.device_info and (exploration.device_info.model or exploration.device_info.android_version):
+            di = exploration.device_info
+            lines.append(
+                f"- **Thiết bị**: {di.manufacturer} {di.model} · Android {di.android_version} (SDK {di.sdk_int}) · `{di.abi}` · `{di.density_dpi}dpi`"
+            )
+        if exploration.perf and (
+            exploration.perf.pss_total_mb is not None or exploration.perf.janky_frames_pct is not None
+        ):
+            pf = exploration.perf
+            parts = []
+            if pf.pss_total_mb is not None:
+                parts.append(f"RAM PSS: `{pf.pss_total_mb} MB`")
+            if pf.janky_frames_pct is not None:
+                parts.append(f"Janky frames: `{pf.janky_frames_pct}%`")
+            lines.append(f"- **Hiệu năng**: {' | '.join(parts)}")
         lines.append(
             f"- **Số bước**: {len(exploration.steps)} | **Số màn duy nhất**: {exploration.unique_screens}"
         )
@@ -97,36 +191,57 @@ def _build_markdown(
             f"| Đạt / Cảnh báo / Lỗi | {stats['screens_pass']} / {stats['screens_warning']} / {stats['screens_fail']} |",
             f"| Tổng lỗi UI | {stats['total_issues']} |",
             f"| Critical / High / Medium / Low | {stats['critical']} / {stats['high']} / {stats['medium']} / {stats['low']} |",
-            f"| Cảnh báo Logcat (Crash/ANR/Overflow) | {stats['logcat_findings']} |",
+            f"| Nguồn lỗi (AI / Static / Pixel / Diff) | {stats['source_vlm']} / {stats['source_static']} / {stats['source_pixel']} / {stats['source_diff']} |",
+            f"| Cảnh báo Logcat | {stats['logcat_findings']} |",
             "",
         ]
     )
+
+    if exploration is not None and exploration.scenario_results:
+        lines.extend(
+            [
+                "## Kịch bản kiểm thử (Guided)",
+                "",
+                "| Kịch bản | Trạng thái | Ghi chú |",
+                "|---|---|---|",
+            ]
+        )
+        for sc in exploration.scenario_results:
+            safe_s = sc.get("scenario", "").replace("|", "\\|")
+            safe_n = sc.get("note", "").replace("|", "\\|")
+            lines.append(f"| {safe_s} | **{sc.get('status', 'pending').upper()}** | {safe_n} |")
+        lines.append("")
 
     if audits:
         lines.append("## Chi tiết theo màn hình")
         lines.append("")
         for audit in audits:
-            orig_rel, ann_rel = image_map.get(audit.screen_id, (None, None))
+            orig_rel, ann_rel, diff_rel = image_map.get(audit.screen_id, (None, None, None))
             lines.append(
-                f"### {audit.screen_name} (`{audit.theme}`, bước {audit.step_index}) — **{audit.overall_status.upper()}**"
+                f"### {audit.screen_name} (`{audit.profile_name}` / `{audit.theme}`, bước {audit.step_index}) — **{audit.overall_status.upper()}**"
             )
             if audit.screen_summary:
                 lines.append(audit.screen_summary)
+            if audit.baseline_diff_ratio is not None:
+                lines.append(f"- Khác biệt so với baseline: **{audit.baseline_diff_ratio * 100:.2f}%**")
             if audit.error:
                 lines.append(f"> ⚠️ Lỗi VLM: {audit.error}")
             if ann_rel:
                 lines.append(f"- Ảnh khoanh lỗi: `{ann_rel}` (gốc: `{orig_rel}`)")
             elif orig_rel:
                 lines.append(f"- Ảnh gốc: `{orig_rel}`")
+            if diff_rel:
+                lines.append(f"- Ảnh diff baseline: `{diff_rel}`")
             lines.append("")
 
             if not audit.issues:
                 lines.append("- Không phát hiện lỗi giao diện.")
             else:
                 for idx, issue in enumerate(audit.issues, start=1):
+                    src_tag = _SOURCE_LABELS.get(issue.source, issue.source.upper())
                     bbox_txt = f" `bbox={list(issue.bbox)}`" if issue.bbox else ""
                     lines.append(
-                        f"{idx}. **[{issue.severity.upper()}]** ({issue.category}) {issue.title}{bbox_txt}"
+                        f"{idx}. **[{src_tag} | {issue.severity.upper()}]** ({issue.category}) {issue.title}{bbox_txt}"
                     )
                     if issue.description:
                         lines.append(f"   - {issue.description}")
@@ -139,18 +254,20 @@ def _build_markdown(
             [
                 "## Luồng thao tác (step-by-step)",
                 "",
-                "| Bước | Theme | Màn hình | Hành động | Trạng thái |",
-                "|---:|---|---|---|---|",
+                "| Bước | Profile | Theme | Màn hình | Hành động | Trạng thái |",
+                "|---:|---|---|---|---|---|",
             ]
         )
         for s in exploration.steps:
             safe_name = s.screen_name.replace("|", "\\|")
             safe_act = s.action.replace("|", "\\|")
-            lines.append(f"| {s.step_index} | {s.theme} | {safe_name} | `{safe_act}` | {s.status} |")
+            lines.append(
+                f"| {s.step_index} | {s.profile_name} | {s.theme} | {safe_name} | `{safe_act}` | {s.status} |"
+            )
         lines.append("")
 
     if logcat_findings:
-        lines.extend(["## Lỗi Logcat (Crash / ANR / Flutter Overflow)", ""])
+        lines.extend(["## Lỗi Logcat (Crash / ANR / OOM / Flutter Overflow)", ""])
         for idx, finding in enumerate(logcat_findings, start=1):
             lines.append(f"### {idx}. [{finding.kind.upper()}] {finding.summary}")
             lines.append("```text")
@@ -168,25 +285,35 @@ def _build_html(
     audits: list[ScreenAuditResult],
     logcat_findings: list[LogcatFinding],
     stats: dict[str, int],
-    image_map: dict[str, tuple[str | None, str | None]],
+    image_map: dict[str, tuple[str | None, str | None, str | None]],
+    gate_passed: bool,
+    gate_message: str,
 ) -> str:
     esc = html.escape
+    profiles = sorted({a.profile_name for a in audits})
 
     cards_html: list[str] = []
     for audit in audits:
-        orig_rel, ann_rel = image_map.get(audit.screen_id, (None, None))
+        orig_rel, ann_rel, diff_rel = image_map.get(audit.screen_id, (None, None, None))
         severities = sorted({i.severity for i in audit.issues})
         data_sev = " ".join(severities) if severities else "pass"
         badge_cls = f"badge-{esc(audit.overall_status)}"
-        default_img = ann_rel or orig_rel or ""
-        toggle_html = ""
-        if orig_rel and ann_rel:
-            toggle_html = (
-                f'<div class="img-toggle">'
-                f'<button type="button" class="toggle-btn active" data-src="{esc(ann_rel)}" onclick="swapImg(this)">Có khoanh lỗi</button>'
-                f'<button type="button" class="toggle-btn" data-src="{esc(orig_rel)}" onclick="swapImg(this)">Ảnh gốc</button>'
-                f"</div>"
+        default_img = ann_rel or orig_rel or diff_rel or ""
+
+        toggle_btns: list[str] = []
+        if ann_rel:
+            toggle_btns.append(
+                f'<button type="button" class="toggle-btn{" active" if default_img == ann_rel else ""}" data-src="{esc(ann_rel)}" onclick="swapImg(this)">Khoanh lỗi</button>'
             )
+        if orig_rel:
+            toggle_btns.append(
+                f'<button type="button" class="toggle-btn{" active" if default_img == orig_rel else ""}" data-src="{esc(orig_rel)}" onclick="swapImg(this)">Ảnh gốc</button>'
+            )
+        if diff_rel:
+            toggle_btns.append(
+                f'<button type="button" class="toggle-btn{" active" if default_img == diff_rel else ""}" data-src="{esc(diff_rel)}" onclick="swapImg(this)">Diff vs Baseline</button>'
+            )
+        toggle_html = f'<div class="img-toggle">{"".join(toggle_btns)}</div>' if len(toggle_btns) > 1 else ""
 
         img_html = (
             f'<div class="shot-wrap">{toggle_html}'
@@ -206,6 +333,7 @@ def _build_html(
         for idx, issue in enumerate(audit.issues, start=1):
             sev = esc(issue.severity)
             sev_label = esc(_SEVERITY_LABELS.get(issue.severity, issue.severity))
+            src_label = esc(_SOURCE_LABELS.get(issue.source, issue.source.upper()))
             bbox_html = (
                 f'<span class="meta-chip">bbox {esc(str(list(issue.bbox)))}</span>'
                 if issue.bbox
@@ -220,6 +348,7 @@ def _build_html(
                 f'<div class="issue-item sev-{sev}" data-issue-sev="{sev}">'
                 f'<div class="issue-head">'
                 f'<span class="sev-pill pill-{sev}">#{idx} {sev_label}</span>'
+                f'<span class="src-pill src-{esc(issue.source)}">{src_label}</span>'
                 f'<span class="meta-chip">{esc(issue.category)}</span>'
                 f"{bbox_html}"
                 f"</div>"
@@ -229,11 +358,16 @@ def _build_html(
                 f"</div>"
             )
 
+        diff_badge = (
+            f' · Diff: <strong>{audit.baseline_diff_ratio * 100:.2f}%</strong>'
+            if audit.baseline_diff_ratio is not None
+            else ""
+        )
         cards_html.append(
-            f'<section class="screen-card" data-severities="{esc(data_sev)}">'
+            f'<section class="screen-card" data-severities="{esc(data_sev)}" data-profile="{esc(audit.profile_name)}">'
             f'<div class="card-header">'
             f'<div><h2>{esc(audit.screen_name)}</h2>'
-            f'<div class="card-meta">Bước {audit.step_index} · Theme: <strong>{esc(audit.theme)}</strong> · {len(audit.issues)} lỗi</div>'
+            f'<div class="card-meta">Bước {audit.step_index} · Profile: <strong>{esc(audit.profile_name)}</strong> · Theme: <strong>{esc(audit.theme)}</strong> · {len(audit.issues)} lỗi{diff_badge}</div>'
             f"</div>"
             f'<span class="status-badge {badge_cls}">{esc(audit.overall_status.upper())}</span>'
             f"</div>"
@@ -245,6 +379,51 @@ def _build_html(
             f"</div></div></section>"
         )
 
+    device_strip = ""
+    if exploration is not None:
+        strip_items: list[str] = []
+        if exploration.device_info and (exploration.device_info.model or exploration.device_info.android_version):
+            di = exploration.device_info
+            strip_items.append(
+                f"<span>Thiết bị: <strong>{esc(di.manufacturer)} {esc(di.model)}</strong> (Android {esc(di.android_version)} · {esc(di.abi)} · {di.density_dpi}dpi)</span>"
+            )
+        if exploration.perf:
+            if exploration.perf.pss_total_mb is not None:
+                strip_items.append(f"<span>RAM PSS: <strong>{exploration.perf.pss_total_mb} MB</strong></span>")
+            if exploration.perf.janky_frames_pct is not None:
+                strip_items.append(f"<span>Janky frames: <strong>{exploration.perf.janky_frames_pct}%</strong></span>")
+        if exploration.total_input_tokens or exploration.total_output_tokens:
+            strip_items.append(
+                f"<span>Tokens: <strong>{exploration.total_input_tokens:,} in / {exploration.total_output_tokens:,} out</strong></span>"
+            )
+        if strip_items:
+            device_strip = f'<div class="telemetry-strip">{"".join(strip_items)}</div>'
+
+    profile_filters = ""
+    if len(profiles) > 1:
+        pbtns = [
+            f'<button class="filter-btn active" data-p="all" onclick="filterProfile(\'all\', this)">Mọi profile</button>'
+        ]
+        for prof in profiles:
+            pbtns.append(
+                f'<button class="filter-btn" data-p="{esc(prof)}" onclick="filterProfile(\'{esc(prof)}\', this)">{esc(prof)}</button>'
+            )
+        profile_filters = f'<div class="filters" role="group" aria-label="Lọc theo profile">{"".join(pbtns)}</div>'
+
+    scenarios_html = ""
+    if exploration is not None and exploration.scenario_results:
+        srows = [
+            f"<tr><td>{esc(sc.get('scenario', ''))}</td>"
+            f"<td><span class='status-badge badge-{esc('pass' if sc.get('status') == 'pass' else ('fail' if sc.get('status') in ('fail', 'blocked') else 'warning'))}'>{esc(sc.get('status', 'pending').upper())}</span></td>"
+            f"<td>{esc(sc.get('note', ''))}</td></tr>"
+            for sc in exploration.scenario_results
+        ]
+        scenarios_html = (
+            '<section class="panel"><h2>Kịch bản kiểm thử (Guided)</h2>'
+            '<div class="table-wrap"><table><thead><tr><th>Kịch bản</th><th>Trạng thái</th><th>Ghi chú</th></tr></thead>'
+            f'<tbody>{"".join(srows)}</tbody></table></div></section>'
+        )
+
     steps_rows = ""
     if exploration is not None and exploration.steps:
         rows: list[str] = []
@@ -252,6 +431,7 @@ def _build_html(
             rows.append(
                 f"<tr>"
                 f"<td>{s.step_index}</td>"
+                f"<td><span class='meta-chip'>{esc(s.profile_name)}</span></td>"
                 f"<td><span class='meta-chip'>{esc(s.theme)}</span></td>"
                 f"<td>{esc(s.screen_name)}</td>"
                 f"<td><code>{esc(s.action)}</code></td>"
@@ -262,7 +442,7 @@ def _build_html(
         steps_rows = (
             '<section class="panel"><h2>Luồng thao tác (Step-by-step)</h2>'
             '<div class="table-wrap"><table><thead><tr>'
-            "<th>#</th><th>Theme</th><th>Màn hình</th><th>Hành động</th><th>Lý do</th><th>TT</th>"
+            "<th>#</th><th>Profile</th><th>Theme</th><th>Màn hình</th><th>Hành động</th><th>Lý do</th><th>TT</th>"
             f'</tr></thead><tbody>{"".join(rows)}</tbody></table></div></section>'
         )
 
@@ -285,9 +465,13 @@ def _build_html(
     if exploration is not None:
         mode_info = (
             f"Chế độ: <strong>{esc(exploration.mode)}</strong> · "
+            f"Chiến lược: <strong>{esc(config.strategy)}</strong> · "
             f"Kích thước: <strong>{exploration.screen_size[0]}×{exploration.screen_size[1]}</strong> · "
             f"Dừng: <strong>{esc(exploration.stop_reason)}</strong> · "
         )
+
+    gate_cls = "badge-pass" if gate_passed else "badge-fail"
+    gate_label = "GATE PASS" if gate_passed else "GATE FAIL"
 
     return f"""<!DOCTYPE html>
 <html lang="vi">
@@ -311,35 +495,37 @@ def _build_html(
   }}
   * {{ box-sizing: border-box; }}
   body {{ margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }}
-  .container {{ max-width: 1180px; margin: 0 auto; padding: 24px 16px 48px; }}
-  header {{ background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px 24px; margin-bottom: 18px; }}
+  .container {{ max-width: 1200px; margin: 0 auto; padding: 24px 16px 48px; }}
+  header {{ background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px 24px; margin-bottom: 14px; }}
+  .header-row {{ display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }}
   h1 {{ margin: 0 0 6px; font-size: 22px; }}
   h2 {{ margin: 0; font-size: 17px; }}
   .sub {{ color: var(--muted); font-size: 13px; }}
-  .kpi-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 18px; }}
-  .kpi {{ background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }}
-  .kpi .val {{ font-size: 26px; font-weight: 700; line-height: 1.1; }}
+  .telemetry-strip {{ display: flex; flex-wrap: wrap; gap: 14px; background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 13px; color: #1e3a8a; }}
+  .kpi-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 14px; }}
+  .kpi {{ background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }}
+  .kpi .val {{ font-size: 24px; font-weight: 700; line-height: 1.1; }}
   .kpi .lbl {{ font-size: 12px; color: var(--muted); margin-top: 4px; }}
   .kpi.crit .val {{ color: var(--crit); }}
   .kpi.high .val {{ color: var(--high); }}
   .kpi.med .val {{ color: var(--med); }}
   .kpi.low .val {{ color: var(--low); }}
   .kpi.pass .val {{ color: var(--pass); }}
-  .filters {{ display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }}
+  .filters {{ display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }}
   .filter-btn {{ border: 1px solid var(--border); background: var(--surface); color: var(--text); padding: 6px 14px; border-radius: 999px; font-size: 13px; cursor: pointer; }}
   .filter-btn.active {{ background: var(--primary); color: #fff; border-color: var(--primary); }}
   .screen-card, .panel {{ background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px; margin-bottom: 18px; }}
   .card-header {{ display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 14px; }}
   .card-meta {{ font-size: 13px; color: var(--muted); margin-top: 3px; }}
-  .status-badge {{ padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; color: #fff; }}
+  .status-badge {{ padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; color: #fff; white-space: nowrap; }}
   .badge-pass {{ background: var(--pass); }}
   .badge-warning {{ background: var(--med); }}
   .badge-fail {{ background: var(--crit); }}
-  .card-body {{ display: grid; grid-template-columns: minmax(240px, 340px) 1fr; gap: 20px; align-items: start; }}
+  .card-body {{ display: grid; grid-template-columns: minmax(240px, 350px) 1fr; gap: 20px; align-items: start; }}
   @media (max-width: 780px) {{ .card-body {{ grid-template-columns: 1fr; }} }}
   .shot-wrap img {{ width: 100%; border-radius: 10px; border: 1px solid var(--border); cursor: zoom-in; background: #111; display: block; }}
   .shot-wrap.empty {{ padding: 40px 16px; text-align: center; color: var(--muted); background: var(--bg); border-radius: 10px; }}
-  .img-toggle {{ display: flex; gap: 6px; margin-bottom: 8px; }}
+  .img-toggle {{ display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }}
   .toggle-btn {{ border: 1px solid var(--border); background: var(--bg); color: var(--text); padding: 4px 10px; border-radius: 8px; font-size: 12px; cursor: pointer; }}
   .toggle-btn.active {{ background: #111827; color: #fff; border-color: #111827; }}
   .summary-text {{ margin-top: 0; color: var(--muted); font-size: 14px; }}
@@ -354,6 +540,11 @@ def _build_html(
   .pill-high {{ background: var(--high); }}
   .pill-medium {{ background: var(--med); }}
   .pill-low {{ background: var(--low); }}
+  .src-pill {{ display: inline-block; padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 700; background: #1e293b; color: #f8fafc; }}
+  .src-static {{ background: #7c3aed; }}
+  .src-pixel {{ background: #be123c; }}
+  .src-diff {{ background: #a21caf; }}
+  .src-vlm {{ background: #0f766e; }}
   .meta-chip {{ font-size: 11px; background: #e5e7eb; color: #374151; padding: 2px 7px; border-radius: 6px; }}
   .issue-title {{ font-weight: 600; font-size: 14px; }}
   .issue-desc {{ font-size: 13px; color: #334155; margin-top: 2px; }}
@@ -375,13 +566,21 @@ def _build_html(
 <body>
 <div class="container">
   <header>
-    <h1>Báo cáo Visual QA — {esc(config.package)}</h1>
-    <div class="sub">
-      {mode_info}
-      VLM: <strong>{esc(config.vlm.provider)} / {esc(config.vlm.qa_model)}</strong> ·
-      Thời gian: <strong>{esc(generated_at)}</strong>
+    <div class="header-row">
+      <div>
+        <h1>Báo cáo Visual QA — {esc(config.package)}</h1>
+        <div class="sub">
+          {mode_info}
+          VLM: <strong>{esc(config.vlm.provider)} / {esc(config.vlm.qa_model)}</strong> ·
+          Thời gian: <strong>{esc(generated_at)}</strong>
+        </div>
+      </div>
+      <span class="status-badge {gate_cls}" title="{esc(gate_message)}">{gate_label}</span>
     </div>
+    <div class="sub" style="margin-top:6px;">{esc(gate_message)}</div>
   </header>
+
+  {device_strip}
 
   <div class="kpi-grid">
     <div class="kpi"><div class="val">{stats['screens']}</div><div class="lbl">Màn hình</div></div>
@@ -390,18 +589,21 @@ def _build_html(
     <div class="kpi high"><div class="val">{stats['high']}</div><div class="lbl">High</div></div>
     <div class="kpi med"><div class="val">{stats['medium']}</div><div class="lbl">Medium</div></div>
     <div class="kpi low"><div class="val">{stats['low']}</div><div class="lbl">Low</div></div>
+    <div class="kpi"><div class="val">{stats['source_static'] + stats['source_pixel'] + stats['source_diff']}</div><div class="lbl">Static/Pixel/Diff</div></div>
     <div class="kpi crit"><div class="val">{stats['logcat_findings']}</div><div class="lbl">Logcat lỗi</div></div>
   </div>
 
   <div class="filters" role="group" aria-label="Lọc mức độ lỗi">
-    <button class="filter-btn active" onclick="filterCards('all', this)">Tất cả ({stats['screens']})</button>
-    <button class="filter-btn" onclick="filterCards('critical', this)">Critical ({stats['critical']})</button>
-    <button class="filter-btn" onclick="filterCards('high', this)">High ({stats['high']})</button>
-    <button class="filter-btn" onclick="filterCards('medium', this)">Medium ({stats['medium']})</button>
-    <button class="filter-btn" onclick="filterCards('low', this)">Low ({stats['low']})</button>
-    <button class="filter-btn" onclick="filterCards('pass', this)">Sạch ({stats['screens_pass']})</button>
+    <button class="filter-btn active" onclick="filterSev('all', this)">Tất cả ({stats['screens']})</button>
+    <button class="filter-btn" onclick="filterSev('critical', this)">Critical ({stats['critical']})</button>
+    <button class="filter-btn" onclick="filterSev('high', this)">High ({stats['high']})</button>
+    <button class="filter-btn" onclick="filterSev('medium', this)">Medium ({stats['medium']})</button>
+    <button class="filter-btn" onclick="filterSev('low', this)">Low ({stats['low']})</button>
+    <button class="filter-btn" onclick="filterSev('pass', this)">Sạch ({stats['screens_pass']})</button>
   </div>
+  {profile_filters}
 
+  {scenarios_html}
   {"".join(cards_html)}
   {steps_rows}
   {logcat_html}
@@ -409,23 +611,34 @@ def _build_html(
 
 <div id="img-modal" onclick="this.style.display='none'"><img id="img-modal-target" src="" alt="Preview"></div>
 <script>
+let activeSev = 'all';
+let activeProfile = 'all';
+function applyFilters() {{
+  document.querySelectorAll('.screen-card').forEach(card => {{
+    const sevs = (card.dataset.severities || '').split(/\\s+/);
+    const prof = card.dataset.profile || '';
+    const matchSev = activeSev === 'all' || sevs.includes(activeSev);
+    const matchProf = activeProfile === 'all' || prof === activeProfile;
+    card.classList.toggle('hidden', !(matchSev && matchProf));
+  }});
+}}
+function filterSev(level, btn) {{
+  activeSev = level;
+  btn.parentElement.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  applyFilters();
+}}
+function filterProfile(prof, btn) {{
+  activeProfile = prof;
+  btn.parentElement.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  applyFilters();
+}}
 function swapImg(btn) {{
   const wrap = btn.closest('.shot-wrap');
   wrap.querySelector('img').src = btn.dataset.src;
   wrap.querySelectorAll('.toggle-btn').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
-}}
-function filterCards(level, btn) {{
-  document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  document.querySelectorAll('.screen-card').forEach(card => {{
-    const sevs = (card.dataset.severities || '').split(/\\s+/);
-    if (level === 'all' || sevs.includes(level)) {{
-      card.classList.remove('hidden');
-    }} else {{
-      card.classList.add('hidden');
-    }}
-  }});
 }}
 function openModal(src) {{
   document.getElementById('img-modal-target').src = src;
@@ -443,34 +656,42 @@ def write_reports(
     exploration: ExplorationResult | None,
     audits: list[ScreenAuditResult],
     logcat_findings: list[LogcatFinding],
+    *,
+    gate_passed: bool = True,
+    gate_message: str = "Quality gate tắt (--fail-on none).",
 ) -> dict[str, Path]:
-    """Write session.json, recorded_flow.json (if any), report.md, and report.html."""
+    """Write session.json, recorded_flow.json (if any), junit.xml, report.md, and report.html."""
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
-    image_map: dict[str, tuple[str | None, str | None]] = {}
+    image_map: dict[str, tuple[str | None, str | None, str | None]] = {}
     for audit in audits:
         orig_rel = _relative_or_copy(audit.screenshot_path, output_dir, "screenshots")
         ann_rel = _relative_or_copy(audit.annotated_path, output_dir, "annotated")
-        image_map[audit.screen_id] = (orig_rel, ann_rel)
+        diff_rel = _relative_or_copy(audit.diff_path, output_dir, "diffs")
+        image_map[audit.screen_id] = (orig_rel, ann_rel, diff_rel)
 
     stats = _compute_stats(audits, logcat_findings)
 
-    # Save session.json (API keys strictly excluded).
     session_payload: dict[str, Any] = {
         "generated_at": generated_at,
         "config": config.to_safe_dict(),
+        "quality_gate": {"passed": gate_passed, "message": gate_message},
         "stats": stats,
         "exploration": (
             {
                 "mode": exploration.mode,
                 "package": exploration.package,
                 "screen_size": list(exploration.screen_size),
+                "profiles_run": exploration.profiles_run,
                 "unique_screens": exploration.unique_screens,
                 "stop_reason": exploration.stop_reason,
                 "total_input_tokens": exploration.total_input_tokens,
                 "total_output_tokens": exploration.total_output_tokens,
+                "device_info": exploration.device_info.to_dict() if exploration.device_info else None,
+                "perf": exploration.perf.to_dict() if exploration.perf else None,
+                "scenario_results": exploration.scenario_results,
                 "steps": [s.to_dict(output_dir) for s in exploration.steps],
             }
             if exploration is not None
@@ -481,6 +702,7 @@ def write_reports(
                 **a.to_dict(output_dir),
                 "screenshot_path": image_map[a.screen_id][0],
                 "annotated_path": image_map[a.screen_id][1],
+                "diff_path": image_map[a.screen_id][2],
             }
             for a in audits
         ],
@@ -509,15 +731,19 @@ def write_reports(
         )
         written["flow"] = flow_path
 
+    junit_path = output_dir / "junit.xml"
+    junit_path.write_text(_build_junit_xml(config, exploration, audits, logcat_findings), encoding="utf-8")
+    written["junit"] = junit_path
+
     md_text = _build_markdown(
-        generated_at, config, exploration, audits, logcat_findings, stats, image_map
+        generated_at, config, exploration, audits, logcat_findings, stats, image_map, gate_passed, gate_message
     )
     md_path = output_dir / "report.md"
     md_path.write_text(md_text, encoding="utf-8")
     written["markdown"] = md_path
 
     html_text = _build_html(
-        generated_at, config, exploration, audits, logcat_findings, stats, image_map
+        generated_at, config, exploration, audits, logcat_findings, stats, image_map, gate_passed, gate_message
     )
     html_path = output_dir / "report.html"
     html_path.write_text(html_text, encoding="utf-8")

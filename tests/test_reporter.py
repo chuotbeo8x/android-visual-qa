@@ -120,8 +120,22 @@ class TestReporterAndAnnotator(unittest.TestCase):
                 )
             ]
 
-            written = write_reports(out_dir, cfg, exploration, [audit], logcat_findings)
-            self.assertEqual(set(written.keys()), {"session", "flow", "markdown", "html"})
+            written = write_reports(
+                out_dir,
+                cfg,
+                exploration,
+                [audit],
+                logcat_findings,
+                gate_passed=False,
+                gate_message="Có 1 lỗi HIGH.",
+            )
+            self.assertEqual(set(written.keys()), {"session", "flow", "junit", "markdown", "html"})
+
+            import xml.etree.ElementTree as ET
+
+            junit_root = ET.fromstring(written["junit"].read_text(encoding="utf-8"))
+            self.assertEqual(junit_root.tag, "testsuite")
+            self.assertEqual(junit_root.attrib["failures"], "2")  # 1 failed screen + 1 fatal crash
 
             html_text = written["html"].read_text(encoding="utf-8")
             self.assertNotIn("<script>alert(1)</script>", html_text)
@@ -129,11 +143,14 @@ class TestReporterAndAnnotator(unittest.TestCase):
             self.assertNotIn("SUPER_SECRET_KEY", html_text)
             self.assertIn("screenshots/step_01_light.png", html_text)
             self.assertIn("annotated/screen_01_light_annotated.png", html_text)
+            self.assertIn("GATE FAIL", html_text)
+            self.assertIn("src-vlm", html_text)
 
             session_data = json.loads(written["session"].read_text(encoding="utf-8"))
             self.assertNotIn("SUPER_SECRET_KEY", json.dumps(session_data))
             self.assertEqual(session_data["stats"]["high"], 1)
             self.assertEqual(session_data["stats"]["logcat_findings"], 1)
+            self.assertFalse(session_data["quality_gate"]["passed"])
 
 
 if __name__ == "__main__":
