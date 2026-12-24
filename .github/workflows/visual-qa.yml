@@ -1,0 +1,123 @@
+name: Run Android Visual QA
+
+on:
+  workflow_dispatch:
+    inputs:
+      apk_url:
+        description: 'Direct URL to download the .apk to test'
+        type: string
+        required: true
+      package:
+        description: 'Android package name (leave empty to auto-detect via aapt2)'
+        type: string
+        required: false
+        default: ''
+      activity:
+        description: 'Launcher activity (optional, e.g. com.example.app/.MainActivity)'
+        type: string
+        required: false
+        default: ''
+      provider:
+        description: 'Vision LLM provider'
+        type: choice
+        options:
+          - gemini
+          - claude
+          - openai
+        default: gemini
+      model:
+        description: 'Optional model override'
+        type: string
+        required: false
+        default: ''
+      max_steps:
+        description: 'Max exploration steps'
+        type: number
+        default: 15
+      test_dark_mode:
+        description: 'Capture Dark mode screenshot'
+        type: boolean
+        default: true
+      checklist:
+        description: 'Checklist path inside this repo'
+        type: string
+        required: false
+        default: checklists/default.md
+
+permissions:
+  contents: read
+
+jobs:
+  visual-qa:
+    name: Emulator + ADB + VLM Visual QA
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: python3 -m pip install -r requirements.txt
+
+      - name: Download APK
+        env:
+          APK_URL: ${{ inputs.apk_url }}
+        run: |
+          curl -fL "$APK_URL" -o target.apk
+          ls -lh target.apk
+
+      - name: Enable KVM group permissions
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run Visual QA inside Android Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_BASE_URL: ${{ vars.OPENAI_BASE_URL }}
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim
+          disable-animations: true
+          script: |
+            EXTRA_ARGS=""
+            if [ -n "${{ inputs.package }}" ]; then
+              EXTRA_ARGS="$EXTRA_ARGS --package ${{ inputs.package }}"
+            fi
+            if [ -n "${{ inputs.activity }}" ]; then
+              EXTRA_ARGS="$EXTRA_ARGS --activity ${{ inputs.activity }}"
+            fi
+            if [ -n "${{ inputs.model }}" ]; then
+              EXTRA_ARGS="$EXTRA_ARGS --model ${{ inputs.model }}"
+            fi
+            if [ "${{ inputs.test_dark_mode }}" = "true" ]; then
+              EXTRA_ARGS="$EXTRA_ARGS --test-dark-mode"
+            fi
+            python3 -m android_visual_qa run \
+              --apk target.apk \
+              --provider "${{ inputs.provider }}" \
+              --max-steps "${{ inputs.max_steps }}" \
+              --checklist "${{ inputs.checklist }}" \
+              --output output/ci \
+              $EXTRA_ARGS
+
+      - name: Upload Visual QA report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-visual-qa-report
+          path: output/ci/
+          if-no-files-found: warn
+          retention-days: 14

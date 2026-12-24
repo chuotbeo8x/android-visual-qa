@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+
+# Tool outputs & local APKs
+output/
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

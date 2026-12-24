@@ -1,0 +1,114 @@
+"""Unit tests for ADB client wrapper, escaping, toggles, and logcat parser."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from android_visual_qa.adb import (
+    PNG_MAGIC,
+    AdbClient,
+    AdbError,
+    CommandResult,
+    escape_adb_input_text,
+    parse_logcat_issues,
+)
+
+
+class TestAdbClient(unittest.TestCase):
+    def test_escape_adb_input_text(self) -> None:
+        escaped = escape_adb_input_text("hello world & test's $1")
+        self.assertIn("hello%sworld", escaped)
+        self.assertNotIn("hello world", escaped)
+
+    def test_install_apk_flags_and_abi_mismatch_guidance(self) -> None:
+        recorded: list[list[str]] = []
+
+        def fake_runner(cmd: list[str], timeout: float) -> CommandResult:
+            recorded.append(cmd)
+            return CommandResult(
+                1,
+                b"Failure [INSTALL_FAILED_NO_MATCHING_ABIS: Failed to extract native libraries]",
+                b"",
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "app-release.apk"
+            apk.write_bytes(b"fake-apk")
+            adb = AdbClient(serial="emulator-5554", adb_path="adb", runner=fake_runner)
+            with self.assertRaises(AdbError) as ctx:
+                adb.install_apk(apk, grant_permissions=True)
+            self.assertIn("arm64-v8a", str(ctx.exception))
+            self.assertIn("android-x64", str(ctx.exception))
+            self.assertEqual(recorded[0][:5], ["adb", "-s", "emulator-5554", "install", "-r"])
+            self.assertIn("-g", recorded[0])
+
+    def test_screencap_validates_png_header(self) -> None:
+        def bad_runner(cmd: list[str], timeout: float) -> CommandResult:
+            return CommandResult(0, b"not-a-png", b"")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "shot.png"
+            adb = AdbClient(adb_path="adb", runner=bad_runner)
+            with self.assertRaises(AdbError):
+                adb.screencap(dest)
+
+        def ok_runner(cmd: list[str], timeout: float) -> CommandResult:
+            return CommandResult(0, PNG_MAGIC + b"1234", b"")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "shot.png"
+            adb = AdbClient(adb_path="adb", runner=ok_runner)
+            out = adb.screencap(dest)
+            self.assertTrue(out.exists())
+            self.assertTrue(out.read_bytes().startswith(PNG_MAGIC))
+
+    def test_toggles_and_input_commands(self) -> None:
+        recorded: list[list[str]] = []
+
+        def ok_runner(cmd: list[str], timeout: float) -> CommandResult:
+            recorded.append(cmd)
+            if "wm" in cmd and "size" in cmd and len(cmd) == 4:
+                return CommandResult(0, b"Physical size: 1080x2400\nOverride size: 720x1280\n", b"")
+            return CommandResult(0, b"", b"")
+
+        adb = AdbClient(adb_path="adb", runner=ok_runner)
+        self.assertEqual(adb.get_screen_size(), (720, 1280))
+        adb.set_dark_mode(True)
+        adb.set_wm_size("720x1280")
+        adb.set_wm_size(None)
+        adb.set_font_scale(1.3)
+        adb.tap(100, 200)
+        adb.scroll("down", 720, 1280)
+        adb.keyevent("back")
+
+        joined = [" ".join(c) for c in recorded]
+        self.assertTrue(any("cmd uimode night yes" in c for c in joined))
+        self.assertTrue(any("wm size 720x1280" in c for c in joined))
+        self.assertTrue(any("wm size reset" in c for c in joined))
+        self.assertTrue(any("settings put system font_scale 1.30" in c for c in joined))
+        self.assertTrue(any("input tap 100 200" in c for c in joined))
+        self.assertTrue(any("input swipe" in c for c in joined))
+        self.assertTrue(any("input keyevent 4" in c for c in joined))
+
+    def test_parse_logcat_issues(self) -> None:
+        sample = """
+12-23 10:00:01.000  1234  1234 E AndroidRuntime: FATAL EXCEPTION: main
+12-23 10:00:01.001  1234  1234 E AndroidRuntime: Process: com.giaky.familyhub, PID: 1234
+12-23 10:00:01.002  1234  1234 E AndroidRuntime: java.lang.NullPointerException: boom
+12-23 10:00:05.000   555   555 E ActivityManager: ANR in com.giaky.familyhub (.MainActivity)
+12-23 10:00:06.000  1234  1234 I flutter : A RenderFlex overflowed by 42 pixels on the right.
+12-23 10:00:07.000  1234  1234 I flutter : ══╡ EXCEPTION CAUGHT BY WIDGETS LIBRARY ╞══
+12-23 10:00:07.001  1234  1234 I flutter : Null check operator used on a null value
+"""
+        findings = parse_logcat_issues(sample, package="com.giaky.familyhub")
+        kinds = [f.kind for f in findings]
+        self.assertIn("crash", kinds)
+        self.assertIn("anr", kinds)
+        self.assertIn("flutter_overflow", kinds)
+        self.assertIn("flutter_exception", kinds)
+
+
+if __name__ == "__main__":
+    unittest.main()
