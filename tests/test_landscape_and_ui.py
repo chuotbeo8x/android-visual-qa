@@ -163,7 +163,12 @@ class TestLandscapeAndWebUi(unittest.TestCase):
             shots.mkdir()
             Image.new("RGB", (360, 640), (245, 245, 245)).save(shots / "01_home.png")
 
-            server = WebUiServer(host="127.0.0.1", port=0, base_output_dir=tmp_path / "out")
+            server = WebUiServer(
+                host="127.0.0.1",
+                port=0,
+                base_output_dir=tmp_path / "out",
+                ui_platform="android",
+            )
             url = server.start_in_background()
             try:
                 # 1. GET / serves HTML containing CSRF token
@@ -373,7 +378,12 @@ class TestLandscapeAndWebUi(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            server = WebUiServer(host="127.0.0.1", port=0, base_output_dir=tmp_path / "out")
+            server = WebUiServer(
+                host="127.0.0.1",
+                port=0,
+                base_output_dir=tmp_path / "out",
+                ui_platform="android",
+            )
             url = server.start_in_background()
             try:
                 # 1. Success: current foreground app + installed packages list
