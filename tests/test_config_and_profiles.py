@@ -113,6 +113,9 @@ class TestConfigAndProfiles(unittest.TestCase):
         self.assertIn("native_crash", msg_crash)
 
     def test_init_config_presets_and_extra_rules(self) -> None:
+        import contextlib
+        import io
+
         from android_visual_qa.cli import _cmd_init_config
         from android_visual_qa.config import RunConfig, VlmConfig
         from android_visual_qa.visual_qa import VisualQaAnalyzer
@@ -121,8 +124,9 @@ class TestConfigAndProfiles(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             std_out = Path(tmp) / "std.json"
             full_out = Path(tmp) / "full.json"
-            self.assertEqual(_cmd_init_config(std_out, "standard"), 0)
-            self.assertEqual(_cmd_init_config(full_out, "full_matrix"), 0)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(_cmd_init_config(std_out, "standard"), 0)
+                self.assertEqual(_cmd_init_config(full_out, "full_matrix"), 0)
             std_data = json.loads(std_out.read_text(encoding="utf-8"))
             full_data = json.loads(full_out.read_text(encoding="utf-8"))
             self.assertEqual(std_data["package"], "com.example.app")
