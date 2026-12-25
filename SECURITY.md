@@ -18,7 +18,7 @@
 **Do not open a public GitHub Issue for security vulnerabilities.**
 
 Please report security issues privately using GitHub Security Advisories:
-https://github.com/chuotbeo8x/android-visual-qa/security/advisories/new
+https://github.com/chuotbeo8x/mobile-visual-qa/security/advisories/new
 
 Include:
 1. A clear description of the vulnerability and its potential impact.

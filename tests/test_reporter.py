@@ -9,18 +9,18 @@ from pathlib import Path
 
 from PIL import Image
 
-from android_visual_qa.adb import LogcatFinding
-from android_visual_qa.agent import ExplorationResult, FlowStep, StepRecord
-from android_visual_qa.annotator import (
+from mobile_visual_qa.adb import LogcatFinding
+from mobile_visual_qa.agent import ExplorationResult, FlowStep, StepRecord
+from mobile_visual_qa.annotator import (
     compute_image_dhash,
     draw_issue_annotations,
     draw_set_of_mark,
     normalize_bbox,
 )
-from android_visual_qa.config import RunConfig, VlmConfig
-from android_visual_qa.reporter import write_reports
-from android_visual_qa.ui_tree import UIElement
-from android_visual_qa.visual_qa import ScreenAuditResult, VisualIssue
+from mobile_visual_qa.config import RunConfig, VlmConfig
+from mobile_visual_qa.reporter import write_reports
+from mobile_visual_qa.ui_tree import UIElement
+from mobile_visual_qa.visual_qa import ScreenAuditResult, VisualIssue
 
 
 class TestReporterAndAnnotator(unittest.TestCase):

@@ -91,7 +91,7 @@ def _build_junit_xml(
     logcat_findings: list[LogcatFinding],
 ) -> str:
     suite = ET.Element("testsuite")
-    suite.set("name", f"android-visual-qa.{config.package}")
+    suite.set("name", f"mobile-visual-qa.{config.package}")
     total_tests = len(audits) + (1 if logcat_findings else 0) + (
         len(exploration.scenario_results) if exploration and exploration.scenario_results else 0
     )

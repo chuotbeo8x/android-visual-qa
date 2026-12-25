@@ -1,16 +1,16 @@
 # Hướng dẫn đóng góp (Contributing Guide)
 
-Cảm ơn bạn đã quan tâm và đóng góp cho **android-visual-qa** (Mobile Visual QA cho Android & iOS)!
+Cảm ơn bạn đã quan tâm và đóng góp cho **mobile-visual-qa** (Mobile Visual QA cho Android & iOS)!
 
 ## 1. Thiết lập môi trường phát triển
 
 Yêu cầu **Python 3.10+** (tool cố gắng giữ dependency runtime tối thiểu: chỉ `Pillow>=10.0.0`).
 
 ```bash
-git clone https://github.com/chuotbeo8x/android-visual-qa.git
-cd android-visual-qa
+git clone https://github.com/chuotbeo8x/mobile-visual-qa.git
+cd mobile-visual-qa
 python3 -m pip install -r requirements.txt
-python3 -m android_visual_qa doctor
+python3 -m mobile_visual_qa doctor
 ```
 
 ## 2. Chạy kiểm thử (Unit Tests)
@@ -41,7 +41,7 @@ python3 -m unittest discover -s tests -v
 
 ## 5. Gợi ý các đóng góp hữu ích
 
-- Bổ sung static/pixel detector mới trong `android_visual_qa/detectors.py`.
+- Bổ sung static/pixel detector mới trong `mobile_visual_qa/detectors.py`.
 - Bổ sung checklist dùng chung trong `checklists/`.
-- Cải thiện driver iOS (WDA / Simulator) trong `android_visual_qa/ios.py` hoặc Android ADB trong `android_visual_qa/adb.py`.
+- Cải thiện driver iOS (WDA / Simulator) trong `mobile_visual_qa/ios.py` hoặc Android ADB trong `mobile_visual_qa/adb.py`.
 - Bổ sung dịch thuật hoặc cải thiện giao diện báo cáo HTML (`reporter.py`) và Web UI (`web_ui.py`).

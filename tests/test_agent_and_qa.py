@@ -9,10 +9,10 @@ from pathlib import Path
 
 from PIL import Image
 
-from android_visual_qa.agent import ExplorationAgent
-from android_visual_qa.config import RunConfig, VlmConfig
-from android_visual_qa.visual_qa import VisualQaAnalyzer
-from android_visual_qa.vlm.mock import MockVlmClient
+from mobile_visual_qa.agent import ExplorationAgent
+from mobile_visual_qa.config import RunConfig, VlmConfig
+from mobile_visual_qa.visual_qa import VisualQaAnalyzer
+from mobile_visual_qa.vlm.mock import MockVlmClient
 
 
 def _write_png(path: Path, color: tuple[int, int, int]) -> None:
@@ -209,7 +209,7 @@ class TestAgentAndQa(unittest.TestCase):
                     resp.parsed_json = {"screen_name": "Cài đặt", "action": "done", "reason": "done"}
                 return resp
 
-        from android_visual_qa.config import TestProfile
+        from mobile_visual_qa.config import TestProfile
 
         with tempfile.TemporaryDirectory() as tmp:
             vlm = _DangerTapVlm()

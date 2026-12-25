@@ -1091,7 +1091,7 @@ def _render_ui_html(csrf_token: str, ui_platform: str = "android") -> str:
         <a class="btn hidden" id="btn-open-report" href="#" target="_blank" style="text-decoration:none;">Mở báo cáo HTML ↗</a>
       </div>
       <label>Lệnh CLI tương đương <button class="btn btn-sm" onclick="copyCli()" style="margin-left:6px;">Copy</button></label>
-      <div class="cmd-box" id="cli-preview">python3 -m android_visual_qa run</div>
+      <div class="cmd-box" id="cli-preview">python3 -m mobile_visual_qa run</div>
       <label>Log trực tiếp</label>
       <div class="log-box" id="log-box">Sẵn sàng. Cắm điện thoại USB hoặc chọn ảnh để bắt đầu.</div>
     </div>
@@ -1579,7 +1579,7 @@ function gatherPayload() {{
 
 function updateCliPreview() {{
   const p = gatherPayload();
-  const parts = ['python -m android_visual_qa', p.mode];
+  const parts = ['python -m mobile_visual_qa', p.mode];
   if (p.mode === 'run' || p.mode === 'replay') {{
     if (p.platform === 'ios') {{
       parts.push('--platform', 'ios');

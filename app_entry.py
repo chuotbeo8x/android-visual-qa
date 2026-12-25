@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-from android_visual_qa.cli import configure_utf8_stdio, main
+from mobile_visual_qa.cli import configure_utf8_stdio, main
 
 
 def _attach_local_tool_paths() -> None:

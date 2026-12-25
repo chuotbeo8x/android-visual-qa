@@ -1,4 +1,4 @@
-"""CLI entrypoint for android-visual-qa (run, replay, audit, compare, profiles, init-config, doctor)."""
+"""CLI entrypoint for mobile-visual-qa (run, replay, audit, compare, profiles, init-config, doctor)."""
 
 from __future__ import annotations
 
@@ -161,7 +161,7 @@ def _add_device_args(parser: argparse.ArgumentParser) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="android-visual-qa",
+        prog="mobile-visual-qa",
         description="Hệ thống AI tự điều khiển Android APK và soi lỗi giao diện (Visual QA).",
     )
     sub = parser.add_subparsers(dest="command", required=True)
@@ -380,7 +380,7 @@ def _build_config_from_args(args: argparse.Namespace) -> RunConfig:
 
 
 def _cmd_doctor() -> int:
-    print("=== Android Visual QA — Kiểm tra môi trường ===")
+    print("=== Mobile Visual QA — Kiểm tra môi trường ===")
     print(f"[OK] Python: {sys.version.split()[0]}")
     try:
         import PIL  # type: ignore[import-not-found]

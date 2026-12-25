@@ -1,8 +1,8 @@
 blank_issues_enabled: true
 contact_links:
   - name: Báo cáo lỗ hổng bảo mật (Security Advisory)
-    url: https://github.com/chuotbeo8x/android-visual-qa/security/advisories/new
+    url: https://github.com/chuotbeo8x/mobile-visual-qa/security/advisories/new
     about: Vui lòng báo lỗi bảo mật riêng tư qua GitHub Security Advisories, không mở Issue công khai.
   - name: Hướng dẫn sử dụng (README)
-    url: https://github.com/chuotbeo8x/android-visual-qa#readme
+    url: https://github.com/chuotbeo8x/mobile-visual-qa#readme
     about: Xem hướng dẫn cài đặt, cấu hình API key, chạy CLI và Web UI.

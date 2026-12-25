@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Updated `pyproject.toml` open-source metadata (license, authors, keywords, classifiers, URLs).
 - Safe release asset attachment (`--clobber` fallback) in `build-windows.yml` to avoid races with `build-macos.yml` on tag pushes.
 
+### Changed
+- Renamed repository, Python package, and CLI entrypoint from `android-visual-qa` / `android_visual_qa` to `mobile-visual-qa` / `mobile_visual_qa` to reflect full Android and iOS support.
+
 ## [0.1.0] - 2026-12-24
 
 ### Added

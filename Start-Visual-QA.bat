@@ -28,5 +28,5 @@ if %errorlevel% neq 0 (
 )
 
 echo Dang mo bang dieu khien Android Visual QA...
-%PY% -m android_visual_qa ui
+%PY% -m mobile_visual_qa ui
 pause

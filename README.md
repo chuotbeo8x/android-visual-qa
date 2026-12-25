@@ -1,8 +1,8 @@
-# Android Visual QA (Android & iOS)
+# Mobile Visual QA (Android & iOS)
 
-[![CI](https://github.com/chuotbeo8x/android-visual-qa/actions/workflows/ci.yml/badge.svg)](https://github.com/chuotbeo8x/android-visual-qa/actions/workflows/ci.yml)
-[![Build Windows (.exe)](https://github.com/chuotbeo8x/android-visual-qa/actions/workflows/build-windows.yml/badge.svg)](https://github.com/chuotbeo8x/android-visual-qa/actions/workflows/build-windows.yml)
-[![Build macOS](https://github.com/chuotbeo8x/android-visual-qa/actions/workflows/build-macos.yml/badge.svg)](https://github.com/chuotbeo8x/android-visual-qa/actions/workflows/build-macos.yml)
+[![CI](https://github.com/chuotbeo8x/mobile-visual-qa/actions/workflows/ci.yml/badge.svg)](https://github.com/chuotbeo8x/mobile-visual-qa/actions/workflows/ci.yml)
+[![Build Windows (.exe)](https://github.com/chuotbeo8x/mobile-visual-qa/actions/workflows/build-windows.yml/badge.svg)](https://github.com/chuotbeo8x/mobile-visual-qa/actions/workflows/build-windows.yml)
+[![Build macOS](https://github.com/chuotbeo8x/mobile-visual-qa/actions/workflows/build-macos.yml/badge.svg)](https://github.com/chuotbeo8x/mobile-visual-qa/actions/workflows/build-macos.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](pyproject.toml)
 
@@ -34,7 +34,7 @@ Công cụ mã nguồn mở tự động kiểm thử giao diện **Android (USB
    - Xuất `report.html` (lọc theo mức độ **và** theo profile, nhãn nguồn lỗi `AI`/`STATIC`/`PIXEL`/`DIFF`, đổi giữa ảnh *Khoanh lỗi / Ảnh gốc / Diff*, dải thông tin thiết bị & hiệu năng), `report.md`, `session.json`, `recorded_flow.json` và **`junit.xml`**.
    - `--fail-on critical|high|medium|low` trả exit code `3` khi vi phạm ngưỡng.
 7. **Bảng điều khiển trực quan (Web UI) & App Windows (`AndroidVisualQA.exe`)**
-   - `python3 -m android_visual_qa ui` mở bảng điều khiển local (`127.0.0.1:8765`, bảo vệ CSRF token, không lưu API key ra file): tự quét điện thoại USB, kéo thả `.apk` **hoặc test trực tiếp app đã cài sẵn** (nút *Lấy app đang mở* và *Quét app đã cài trên máy* kèm lọc nhanh), tick chọn Matrix/Checklist/Chiến lược, xem log trực tiếp, nút Dừng an toàn và xem báo cáo HTML ngay trong giao diện.
+   - `python3 -m mobile_visual_qa ui` mở bảng điều khiển local (`127.0.0.1:8765`, bảo vệ CSRF token, không lưu API key ra file): tự quét điện thoại USB, kéo thả `.apk` **hoặc test trực tiếp app đã cài sẵn** (nút *Lấy app đang mở* và *Quét app đã cài trên máy* kèm lọc nhanh), tick chọn Matrix/Checklist/Chiến lược, xem log trực tiếp, nút Dừng an toàn và xem báo cáo HTML ngay trong giao diện.
    - Đóng gói sẵn file chạy đơn **`AndroidVisualQA.exe`** qua GitHub Actions ([`.github/workflows/build-windows.yml`](.github/workflows/build-windows.yml)) — chỉ cần tải về, đặt thư mục `platform-tools` cạnh `.exe` (nếu máy chưa có `adb`), rồi **nháy đúp** là dùng ngay (hoặc chạy [`Start-Visual-QA.bat`](Start-Visual-QA.bat) nếu máy đã có Python).
 8. **Tự nhận kích thước thực tế khi xoay ngang (`landscape`) & màn gập**
    - Mỗi bước chụp ảnh đều đọc trực tiếp `width × height` thật từ file PNG `screencap` (kèm fallback đọc `dumpsys window displays`), đảm bảo tọa độ `tap`/`scroll` và `bbox` chuẩn 100% cả khi điện thoại xoay ngang.
@@ -50,13 +50,13 @@ Công cụ mã nguồn mở tự động kiểm thử giao diện **Android (USB
 
 # Cách 3: Dùng lệnh trên Windows / macOS / Linux
 python3 -m pip install -r requirements.txt
-python3 -m android_visual_qa ui
+python3 -m mobile_visual_qa ui
 ```
 
 ### Kiểm tra môi trường CLI
 ```bash
-python3 -m android_visual_qa doctor
-python3 -m android_visual_qa profiles
+python3 -m mobile_visual_qa doctor
+python3 -m mobile_visual_qa profiles
 ```
 
 ## Cấu hình Vision LLM
@@ -72,14 +72,14 @@ export GEMINI_API_KEY="your-key"      # hoặc ANTHROPIC_API_KEY / OPENAI_API_KE
 
 ### 1. Tạo config mẫu & chạy matrix trên điện thoại thật / emulator
 ```bash
-python3 -m android_visual_qa init-config --preset standard --output qa_config.json
-# hoặc: python3 -m android_visual_qa init-config --preset full_matrix --output qa_config.json
-python3 -m android_visual_qa run --config qa_config.json --apk path/to/app.apk
+python3 -m mobile_visual_qa init-config --preset standard --output qa_config.json
+# hoặc: python3 -m mobile_visual_qa init-config --preset full_matrix --output qa_config.json
+python3 -m mobile_visual_qa run --config qa_config.json --apk path/to/app.apk
 ```
 
 Hoặc chạy trực tiếp bằng cờ CLI:
 ```bash
-python3 -m android_visual_qa run \
+python3 -m mobile_visual_qa run \
   --apk path/to/app.apk \
   --package com.example.app \
   --strategy deep \
@@ -94,7 +94,7 @@ python3 -m android_visual_qa run \
 
 ### 2. Replay luồng cố định tiết kiệm token
 ```bash
-python3 -m android_visual_qa replay \
+python3 -m mobile_visual_qa replay \
   --flow output/full_qa/recorded_flow.json \
   --apk path/to/app_v2.apk \
   --matrix light,dark,large-font \
@@ -104,7 +104,7 @@ python3 -m android_visual_qa replay \
 
 ### 3. So sánh hồi quy 2 thư mục ảnh (`compare`) — không cần emulator
 ```bash
-python3 -m android_visual_qa compare \
+python3 -m mobile_visual_qa compare \
   --baseline-dir path/to/v1_screenshots \
   --current-dir path/to/v2_screenshots \
   --no-vlm \
@@ -114,7 +114,7 @@ python3 -m android_visual_qa compare \
 
 ### 4. Chấm lại thư mục ảnh PNG (`audit`)
 ```bash
-python3 -m android_visual_qa audit \
+python3 -m mobile_visual_qa audit \
   --screenshots-dir path/to/screenshots \
   --checklist checklists/default.md \
   --checklist checklists/strict_release.md \
@@ -126,14 +126,14 @@ python3 -m android_visual_qa audit \
 
 ```bash
 # Cách A: Export frame Figma ra PNG rồi so với ảnh chụp app
-python3 -m android_visual_qa figma-compare \
+python3 -m mobile_visual_qa figma-compare \
   --app-dir output/latest/screenshots \
   --figma-dir path/to/figma_pngs \
   --provider gemini
 
 # Cách B: Tự tải ảnh & trích Design Tokens (màu hex, font, radius, Auto Layout) từ Figma API
 export FIGMA_TOKEN="figd_..."
-python3 -m android_visual_qa figma-compare \
+python3 -m mobile_visual_qa figma-compare \
   --app-dir output/latest/screenshots/step_01_light.png \
   --figma-url "https://www.figma.com/design/<file_key>/App?node-id=12-34" \
   --provider gemini
@@ -148,15 +148,15 @@ Cần chạy trên **macOS có Xcode** và bật **WebDriverAgent (WDA)** (cổn
   ```
 - Ví dụ chạy CLI cho iOS:
   ```bash
-  python3 -m android_visual_qa doctor
-  python3 -m android_visual_qa run \
+  python3 -m mobile_visual_qa doctor
+  python3 -m mobile_visual_qa run \
     --platform ios \
     --wda-url http://127.0.0.1:8100 \
     --bundle-id com.example.myapp \
     --matrix light,dark,large-font \
     --provider gemini
   # Hoặc cài file .app / .ipa trước khi test:
-  python3 -m android_visual_qa run --platform ios --app path/to/MyApp.app --bundle-id com.example.myapp
+  python3 -m mobile_visual_qa run --platform ios --app path/to/MyApp.app --bundle-id com.example.myapp
   ```
 - **Lưu ý Windows**: bạn vẫn dùng được 3 chế độ `audit`, `compare`, `figma-compare` cho ảnh chụp màn hình iPhone (chọn nút *Mẫu iOS / iPhone 5.8% / 3.0%* để tự cắt Dynamic Island & Home Indicator).
 
@@ -174,7 +174,7 @@ python3 -m unittest discover -s tests -v
 ## Lưu ý Web UI theo hệ điều hành
 - Trên **Windows / Linux**, bảng điều khiển mặc định chỉ hiển thị phần **Android** (`.apk`, `Package name`, `ADB`/`KVM`, từ chối `.ipa`).
 - Trên **macOS**, bảng điều khiển mặc định chỉ hiển thị phần **iOS** (`.ipa`/`.app`, `Bundle ID`, `Xcode`/`WDA`, từ chối `.apk`).
-- Dùng cờ nâng cao nếu muốn ép chế độ: `python3 -m android_visual_qa ui --platform auto|android|ios|all`.
+- Dùng cờ nâng cao nếu muốn ép chế độ: `python3 -m mobile_visual_qa ui --platform auto|android|ios|all`.
 
 ## Mã nguồn mở & Cộng đồng
 - **Đóng góp**: Xem [CONTRIBUTING.md](CONTRIBUTING.md)

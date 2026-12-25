@@ -15,10 +15,10 @@ from unittest import mock
 
 from PIL import Image
 
-from android_visual_qa.agent import ExplorationAgent
-from android_visual_qa.config import RunConfig, VlmConfig, resolve_tool_root
-from android_visual_qa.vlm.mock import MockVlmClient
-from android_visual_qa.web_ui import WebUiServer
+from mobile_visual_qa.agent import ExplorationAgent
+from mobile_visual_qa.config import RunConfig, VlmConfig, resolve_tool_root
+from mobile_visual_qa.vlm.mock import MockVlmClient
+from mobile_visual_qa.web_ui import WebUiServer
 
 
 class _LandscapeFakeAdb:
@@ -374,7 +374,7 @@ class TestLandscapeAndWebUi(unittest.TestCase):
                 server.shutdown()
 
     def test_web_ui_installed_app_pickers(self) -> None:
-        from android_visual_qa import web_ui as web_ui_mod
+        from mobile_visual_qa import web_ui as web_ui_mod
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

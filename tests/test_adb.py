@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from android_visual_qa.adb import (
+from mobile_visual_qa.adb import (
     PNG_MAGIC,
     AdbClient,
     AdbError,

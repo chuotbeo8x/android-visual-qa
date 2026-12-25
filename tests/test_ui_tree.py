@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from android_visual_qa.ui_tree import (
+from mobile_visual_qa.ui_tree import (
     compute_screen_signature,
     format_elements_for_prompt,
     parse_uiautomator_xml,

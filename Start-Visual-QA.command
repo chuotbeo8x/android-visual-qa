@@ -15,4 +15,4 @@ if ! python3 -c "import PIL" >/dev/null 2>&1; then
 fi
 
 echo "Đang mở Bảng điều khiển Mobile Visual QA (Android & iOS)..."
-python3 -m android_visual_qa ui
+python3 -m mobile_visual_qa ui
