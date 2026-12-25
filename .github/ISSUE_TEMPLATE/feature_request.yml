@@ -1,0 +1,28 @@
+name: Feature request / Đề xuất tính năng
+description: Đề xuất tính năng mới, detector, checklist hoặc cải tiến UI
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Vấn đề hoặc nhu cầu
+      description: Bạn đang gặp khó khăn gì hoặc muốn tối ưu luồng test nào?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Giải pháp đề xuất
+      description: Mô tả cách bạn muốn tính năng hoạt động (CLI / Web UI / Detector / Báo cáo).
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Phạm vi nền tảng
+      options:
+        - Cả Android và iOS
+        - Chỉ Android
+        - Chỉ iOS
+        - Báo cáo / Figma / Checklist / Web UI

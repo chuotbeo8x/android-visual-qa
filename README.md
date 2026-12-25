@@ -1,11 +1,18 @@
-# Android Visual QA
+# Android Visual QA (Android & iOS)
 
-Công cụ tự động cài file `.apk` lên **điện thoại Android thật (USB)** hoặc **Android Emulator (headless)** qua `adb`, kết hợp **bộ dò lỗi tất định (static XML + pixel + baseline diff)** với **Vision LLM** (**Gemini**, **Claude**, **OpenAI** hoặc proxy tương thích) để khám phá giao diện, bắt crash/ANR/OOM/overflow, chấm nhiều checklist và xuất báo cáo **HTML / Markdown / JUnit XML / JSON**.
+[![CI](https://github.com/chuotbeo8x/android-visual-qa/actions/workflows/ci.yml/badge.svg)](https://github.com/chuotbeo8x/android-visual-qa/actions/workflows/ci.yml)
+[![Build Windows (.exe)](https://github.com/chuotbeo8x/android-visual-qa/actions/workflows/build-windows.yml/badge.svg)](https://github.com/chuotbeo8x/android-visual-qa/actions/workflows/build-windows.yml)
+[![Build macOS](https://github.com/chuotbeo8x/android-visual-qa/actions/workflows/build-macos.yml/badge.svg)](https://github.com/chuotbeo8x/android-visual-qa/actions/workflows/build-macos.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](pyproject.toml)
+
+Công cụ mã nguồn mở tự động kiểm thử giao diện **Android (USB / Emulator qua `adb`)** và **iOS (iOS Simulator / iPhone thật qua WebDriverAgent)**, kết hợp **bộ dò lỗi tất định (static XML + pixel + baseline diff)** với **Vision LLM** (**Gemini**, **Claude**, **OpenAI** hoặc proxy tương thích) để khám phá giao diện, bắt crash/ANR/OOM/overflow, chấm nhiều checklist, so sánh **Figma** và xuất báo cáo **HTML / Markdown / JUnit XML / JSON**.
 
 ## Tính năng nổi bật
 
-1. **Chạy trực tiếp trên điện thoại thật hoặc Emulator**
-   - Tự đánh thức màn hình (`ensure_screen_awake`), giữ sáng khi cắm USB (`--keep-awake`), tắt animation (`--disable-animations`), quay video MP4 (`--record-video`), thu thông tin máy + RAM PSS + Janky frames % (`dumpsys meminfo/gfxinfo`).
+1. **Chạy trực tiếp trên điện thoại thật hoặc Simulator/Emulator**
+   - **Android (`--platform android`, mặc định)**: cài `.apk` hoặc chạy app đã cài sẵn qua `adb`, tự đánh thức màn hình (`ensure_screen_awake`), giữ sáng khi cắm USB (`--keep-awake`), tắt animation (`--disable-animations`), quay video MP4 (`--record-video`), thu thông tin máy + RAM PSS + Janky frames % (`dumpsys meminfo/gfxinfo`).
+   - **iOS (`--platform ios`, trên macOS + Xcode + WebDriverAgent)**: tự nhận iOS Simulator (`xcrun simctl`) và iPhone USB (`xcrun devicectl`), cài `.app`/`.ipa` hoặc chạy app đã cài sẵn bằng `--bundle-id`, tái sử dụng toàn bộ bộ dò lỗi `< 44pt` / clipping / overlap / VoiceOver labels.
    - Hỗ trợ đầy đủ cử chỉ: `tap`, `long_press`, `double_tap`, `input_text`, `scroll_*`, `hide_keyboard`, `enter`, `back`, `open_deep_link`.
 2. **Ma trận kiểm thử đa chế độ (`--matrix`) — tốn token đúng 1 lần**
    - AI khám phá 1 lần ở profile đầu (vd `light`), sau đó tự **replay không tốn token** qua các profile còn lại (`dark`, `large-font`, `xl-font`, `dark-large-font`, `compact`, `tablet`, `landscape`, `offline` hoặc profile tuỳ chỉnh dạng `custom:dark=1,font=1.3,size=720x1280,orient=landscape`).
@@ -163,3 +170,15 @@ flutter build apk --debug --target-platform android-x64
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+
+## Lưu ý Web UI theo hệ điều hành
+- Trên **Windows / Linux**, bảng điều khiển mặc định chỉ hiển thị phần **Android** (`.apk`, `Package name`, `ADB`/`KVM`, từ chối `.ipa`).
+- Trên **macOS**, bảng điều khiển mặc định chỉ hiển thị phần **iOS** (`.ipa`/`.app`, `Bundle ID`, `Xcode`/`WDA`, từ chối `.apk`).
+- Dùng cờ nâng cao nếu muốn ép chế độ: `python3 -m android_visual_qa ui --platform auto|android|ios|all`.
+
+## Mã nguồn mở & Cộng đồng
+- **Đóng góp**: Xem [CONTRIBUTING.md](CONTRIBUTING.md)
+- **Lịch sử phiên bản**: Xem [CHANGELOG.md](CHANGELOG.md)
+- **Báo cáo lỗ hổng bảo mật**: Xem [SECURITY.md](SECURITY.md)
+- **Quy tắc ứng xử**: Xem [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- **Giấy phép**: Phát hành theo giấy phép [MIT License](LICENSE) — © 2026 chuotbeo8x.

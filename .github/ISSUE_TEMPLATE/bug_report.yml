@@ -1,0 +1,56 @@
+name: Bug report / Báo lỗi
+description: Báo cáo lỗi khi chạy Android/iOS Visual QA hoặc Web Control Panel
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Mô tả lỗi
+      description: Mô tả ngắn gọn lỗi bạn gặp phải và hành vi mong đợi.
+    validations:
+      required: true
+  - type: dropdown
+    id: host_os
+    attributes:
+      label: Hệ điều hành máy chạy tool
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - GitHub Actions / CI
+    validations:
+      required: true
+  - type: dropdown
+    id: target_platform
+    attributes:
+      label: Nền tảng test
+      options:
+        - Android (điện thoại thật USB)
+        - Android (Emulator)
+        - iOS (Simulator)
+        - iOS (iPhone thật USB / WDA)
+        - Chỉ phân tích ảnh (audit / compare / figma-compare)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Phiên bản / commit / loại cài đặt
+      placeholder: "vd: v0.1.0, AndroidVisualQA.exe, MobileVisualQA-macOS, hoặc chạy từ source"
+  - type: textarea
+    id: steps
+    attributes:
+      label: Các bước tái hiện
+      placeholder: |
+        1. Cắm máy / mở app...
+        2. Chạy lệnh hoặc bấm nút...
+        3. Lỗi xuất hiện...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lỗi / đầu ra `doctor`
+      description: ⚠️ Vui lòng xoá API Key / FIGMA_TOKEN trước khi dán log.
+      render: shell
