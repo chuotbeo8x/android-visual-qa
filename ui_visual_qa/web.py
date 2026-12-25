@@ -6,6 +6,7 @@ import importlib.util
 import os
 import re
 import shutil
+import sys
 import threading
 import time
 import urllib.parse
@@ -389,6 +390,18 @@ def detect_system_browsers() -> list[dict[str, str]]:
     return found
 
 
+def playwright_install_hint() -> str:
+    """Return an accurate, platform-aware instruction to install Playwright."""
+    if getattr(sys, "frozen", False):
+        return (
+            "Bản đóng gói hiện tại không kèm Playwright. Hãy tải bản phát hành mới nhất "
+            "(đã tích hợp sẵn Playwright) hoặc chạy từ mã nguồn Python và cài bằng: "
+            "python -m pip install -r requirements.txt playwright"
+        )
+    py_cmd = "python" if sys.platform == "win32" else "python3"
+    return f'{py_cmd} -m pip install playwright (hoặc {py_cmd} -m pip install -e ".[web]" trong thư mục mã nguồn)'
+
+
 def check_web_env() -> dict[str, Any]:
     """Return Playwright and system browser availability without launching a browser."""
     pw_ok = is_playwright_installed()
@@ -396,6 +409,8 @@ def check_web_env() -> dict[str, Any]:
     return {
         "playwright_installed": pw_ok,
         "browsers": browsers,
+        "is_frozen": bool(getattr(sys, "frozen", False)),
+        "install_hint": playwright_install_hint(),
         "ready": bool(pw_ok and (browsers or True)),
     }
 
@@ -684,8 +699,7 @@ class WebClient:
                     from playwright.sync_api import sync_playwright  # type: ignore[import-not-found]
                 except ImportError as exc:
                     raise WebError(
-                        "Chưa cài Playwright. Để test Web, hãy chạy: "
-                        "`pip install \"ui-visual-qa[web]\"` (hoặc `pip install playwright`)."
+                        f"Chưa cài Playwright. Để test Web, hãy chạy: {playwright_install_hint()}."
                     ) from exc
                 factory = sync_playwright
             self._pw_cm = factory()
@@ -1168,8 +1182,7 @@ class WebLoginManager:
                     from playwright.sync_api import sync_playwright  # type: ignore[import-not-found]
                 except ImportError as exc:
                     raise WebError(
-                        "Chưa cài Playwright. Để đăng nhập Web, hãy chạy: "
-                        "`pip install \"ui-visual-qa[web]\"`."
+                        f"Chưa cài Playwright. Để đăng nhập Web, hãy chạy: {playwright_install_hint()}."
                     ) from exc
                 factory = sync_playwright
             helper = WebClient(

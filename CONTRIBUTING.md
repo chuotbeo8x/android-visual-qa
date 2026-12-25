@@ -9,8 +9,11 @@ Yêu cầu **Python 3.10+** (dependency runtime bắt buộc tối thiểu: ch�
 ```bash
 git clone https://github.com/chuotbeo8x/ui-visual-qa.git
 cd ui-visual-qa
-python3 -m pip install -r requirements.txt
-# tuỳ chọn để test Web: python3 -m pip install "ui-visual-qa[web]"
+python3 -m venv .venv
+# macOS/Linux: source .venv/bin/activate
+# Windows PowerShell: .\.venv\Scripts\Activate.ps1
+python3 -m pip install -e ".[web]"   # Windows: python -m pip install -e ".[web]"
+# (hoặc nếu chỉ cài core không có Web: python3 -m pip install -r requirements.txt)
 python3 -m ui_visual_qa doctor
 ```
 

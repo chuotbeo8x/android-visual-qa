@@ -514,7 +514,8 @@ def _cmd_doctor() -> int:
 
         print(f"[OK] Pillow: {getattr(PIL, '__version__', 'installed')}")
     except ImportError:
-        print("[MISS] Pillow chưa cài. Chạy: pip install -r requirements.txt")
+        py_cmd = "python" if sys.platform == "win32" else "python3"
+        print(f"[MISS] Pillow chưa cài. Chạy: {py_cmd} -m pip install -r requirements.txt")
 
     adb_path = shutil.which("adb")
     if adb_path:
@@ -579,9 +580,10 @@ def _cmd_doctor() -> int:
     print("--- Hỗ trợ Web (Playwright / Trình duyệt) ---")
     web_env = check_web_env()
     pw_ok = bool(web_env.get("playwright_installed"))
+    install_hint = str(web_env.get("install_hint") or "python -m pip install playwright")
     print(
         f"[{'OK' if pw_ok else 'INFO'}] Playwright: "
-        f"{'đã cài' if pw_ok else 'chưa cài (chạy: pip install \"ui-visual-qa[web]\")'}"
+        f"{'đã cài' if pw_ok else f'chưa cài ({install_hint})'}"
     )
     browsers = web_env.get("browsers") or []
     if browsers:

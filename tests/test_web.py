@@ -434,6 +434,38 @@ class TestWebSupport(unittest.TestCase):
             finally:
                 srv_a2.shutdown()
 
+    def test_web_ui_scope_card_groups_and_checklist_titles(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            srv = WebUiServer(host="127.0.0.1", port=0, base_output_dir=Path(tmp), ui_platform="android")
+            url = srv.start_in_background()
+            try:
+                with urllib.request.urlopen(f"{url}/") as resp:
+                    html = resp.read().decode("utf-8")
+                # Strategy & Mission comes first in run mode; Quality Gate, Assertions, and Mobile Device Options are independent
+                self.assertIn('id="quality-gate-card"', html)
+                self.assertIn('id="strategy-card"', html)
+                self.assertIn('id="assertions-card"', html)
+                self.assertIn('id="device-opts-card"', html)
+                self.assertIn('id="scenarios-wrap"', html)
+                self.assertLess(html.index('id="strategy-card"'), html.index('id="quality-gate-card"'))
+                self.assertLess(html.index('id="quality-gate-card"'), html.index('id="assertions-card"'))
+
+                with urllib.request.urlopen(f"{url}/api/state") as resp:
+                    st = json.loads(resp.read().decode("utf-8"))
+                self.assertIn("mission_presets", st)
+                for plat in ("android", "ios", "web"):
+                    self.assertIn("deep", st["mission_presets"][plat])
+                    self.assertIn("overlays", st["mission_presets"][plat])
+                chks = st["checklists"]
+                names = {c["filename"] for c in chks}
+                self.assertTrue(
+                    {"default.md", "web_responsive.md", "figma_fidelity.md", "forms_and_data.md", "webview_mobile.md"}.issubset(names)
+                )
+                for c in chks:
+                    self.assertTrue(c.get("title"), f"Missing title for {c['filename']}")
+            finally:
+                srv.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

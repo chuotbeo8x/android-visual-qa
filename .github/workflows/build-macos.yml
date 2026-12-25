@@ -23,7 +23,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install dependencies & PyInstaller
-        run: python3 -m pip install --upgrade pip -r requirements.txt pyinstaller
+        run: python3 -m pip install --upgrade pip -r requirements.txt playwright pyinstaller
 
       - name: Run unit tests on macOS
         run: python3 -m unittest discover -s tests -v
@@ -33,11 +33,15 @@ jobs:
           pyinstaller --noconfirm --clean --onefile --name UiVisualQA \
             --add-data "checklists:checklists" \
             --add-data "configs:configs" \
+            --collect-all playwright \
+            --hidden-import greenlet \
             app_entry.py
 
       - name: Smoke test frozen macOS binary
         run: |
-          ./dist/UiVisualQA doctor
+          DOCTOR_OUT="$(./dist/UiVisualQA doctor)"
+          echo "$DOCTOR_OUT"
+          echo "$DOCTOR_OUT" | grep -q '\[OK\] Playwright:'
           ./dist/UiVisualQA profiles
 
       - name: Package macOS ZIP bundle
@@ -45,21 +49,22 @@ jobs:
           mkdir -p pkg
           cp dist/UiVisualQA pkg/
           chmod +x pkg/UiVisualQA
-          cp Start-Visual-QA.command pkg/
-          chmod +x pkg/Start-Visual-QA.command
           cp README.md pkg/
           cat <<'EOF' > pkg/Huong-Dan-Nhanh-macOS.txt
           UI Visual QA (iOS & Web) - Huong dan nhanh tren macOS
           ====================================================
-          1. Giai nen thu muc nay ra vi tri bat ky (vi du: ~/Applications/UiVisualQA).
+          Ban nay DA DONG GOI SAN Python, Pillow va Playwright — KHONG CAN CAI PYTHON!
+
+          1. Giai nen toan bo file .zip ra mot thu muc rieng (vi du: ~/Applications/UiVisualQA).
           2. Lan dau mo tren macOS (neu Gatekeeper chan file chua ky Developer ID):
              Mo Terminal trong thu muc nay va chay:
                xattr -cr ./UiVisualQA
                chmod +x ./UiVisualQA
-             Hoac chay truc tiep bang Start-Visual-QA.command (neu may co Python 3).
           3. Mo Bang dieu khien truc quan (iOS & Web):
              ./UiVisualQA
-             (hoac: ./UiVisualQA ui)
+             Trinh duyet se tu mo http://127.0.0.1:8765 — dan API Key truc tiep tren giao dien.
+             - Test Web: chon nen tang "Web", nhap URL va bam Chay (tu dung Chrome/Edge san co).
+             - Giu nguyen cua so Terminal khi dang dung; nhan Ctrl+C de tat.
 
           4. Test iOS Simulator (khuyen dung - nhanh, khong can tai khoan tra phi):
              - Cai Xcode va mo 1 iOS Simulator.
@@ -78,9 +83,9 @@ jobs:
 
           6. Lenh CLI nhanh cho iOS & Web:
              ./UiVisualQA doctor
+             ./UiVisualQA run --url https://example.com --matrix web-desktop,web-mobile
              ./UiVisualQA run --platform ios --bundle-id com.example.app --matrix light,dark,large-font
              ./UiVisualQA run --platform ios --app path/to/MyApp.app --bundle-id com.example.app
-             ./UiVisualQA run --url https://example.com --matrix web-desktop,web-mobile
           EOF
           zip -r UiVisualQA-macOS.zip pkg/
 

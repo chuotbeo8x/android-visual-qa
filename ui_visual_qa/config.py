@@ -64,34 +64,76 @@ DEFAULT_PACKAGE = "com.example.app"
 DEFAULT_ACTIVITY = ""
 
 DEFAULT_MISSION = (
-    "Khám phá các màn hình chính của ứng dụng Android mục tiêu. "
-    "Nếu gặp màn hình bắt đầu/đăng nhập, hãy chọn chế độ 'Dùng thử' / 'Xem mẫu' / 'Bỏ qua' "
-    "(không bấm đăng nhập Google, OTP, Captcha hay thanh toán thật). "
-    "Sau đó lần lượt đi qua các tab/màn hình chính, mở thử 1–2 màn con hoặc biểu mẫu rồi quay lại bằng Back. "
-    "Tránh bấm các nút nguy hiểm như xoá dữ liệu, xoá tài khoản, đăng xuất, gọi khẩn cấp hoặc gửi tin nhắn thật."
+    "Duyệt qua toàn bộ các tab và màn hình chính của ứng dụng Android mục tiêu. "
+    "Bỏ qua màn giới thiệu hoặc chọn 'Dùng thử' / 'Xem mẫu' nếu gặp cổng đăng nhập. "
+    "Mở thử 1–2 màn chi tiết, cuộn xem nội dung dài rồi quay lại."
 )
 
 
-def default_mission_for_platform(platform: str = "android") -> str:
-    """Return a platform-appropriate default exploration mission."""
+def mission_presets_for_platform(platform: str = "android") -> dict[str, str]:
+    """Return concise, non-redundant exploration mission presets for a platform."""
     plat = (platform or "android").strip().lower()
     if plat == "web":
-        return (
-            "Khám phá các trang/khu vực chính của website mục tiêu. "
-            "Nếu gặp màn hình đăng nhập, chỉ chọn 'Dùng thử' / 'Xem demo' / 'Bỏ qua' hoặc đóng popup cookie "
-            "(không tự đăng nhập OTP, SSO, Captcha hay thanh toán thật). "
-            "Sau đó duyệt qua thanh điều hướng, cuộn xem nội dung chính, mở thử 1–2 trang con hoặc biểu mẫu rồi quay lại. "
-            "Tránh bấm các nút nguy hiểm như xoá dữ liệu, xoá tài khoản, đăng xuất hoặc đặt hàng/thanh toán thật."
-        )
-    if plat == "ios":
-        return (
-            "Khám phá các màn hình chính của ứng dụng iOS mục tiêu. "
-            "Nếu gặp màn hình bắt đầu/đăng nhập, hãy chọn chế độ 'Dùng thử' / 'Xem mẫu' / 'Bỏ qua' "
-            "(không bấm Sign in with Apple/Google, OTP, Captcha hay thanh toán thật). "
-            "Sau đó lần lượt đi qua các tab/màn hình chính, mở thử 1–2 màn con hoặc biểu mẫu rồi quay lại. "
-            "Tránh bấm các nút nguy hiểm như xoá dữ liệu, xoá tài khoản, đăng xuất, gọi khẩn cấp hoặc gửi tin nhắn thật."
-        )
-    return DEFAULT_MISSION
+        return {
+            "breadth": (
+                "Duyệt qua thanh điều hướng và các trang chính của website mục tiêu. "
+                "Đóng popup cookie hoặc chọn 'Xem demo' / 'Bỏ qua' nếu gặp cổng đăng nhập. "
+                "Cuộn xem toàn bộ trang chính và mở thử 1–2 trang con quan trọng."
+            ),
+            "deep": (
+                "Đi sâu vào các trang có biểu mẫu, tìm kiếm, bộ lọc, bảng dữ liệu hoặc giỏ hàng "
+                "trên website mục tiêu. Thử mở dropdown, chọn bộ lọc, nhập dữ liệu mẫu an toàn "
+                "và kiểm tra phản hồi validation mà không gửi giao dịch thật."
+            ),
+            "overlays": (
+                "Tập trung mở các thành phần lớp phủ và trạng thái biên trên website mục tiêu: "
+                "menu di động (hamburger), dropdown, bộ lọc, hộp thoại (modal), drawer, tab chuyển đổi "
+                "và kết quả tìm kiếm rỗng."
+            ),
+            "chaos": (
+                "Kiểm tra độ bền bố cục website mục tiêu: cuộn nhanh lên/xuống, chuyển đổi menu/tab "
+                "liên tiếp, mở/đóng modal và dropdown, nhập chuỗi dài vào ô tìm kiếm để phát hiện vỡ "
+                "bố cục hoặc kẹt hiển thị."
+            ),
+            "guided": (
+                "Thực hiện đúng và đầy đủ từng bước trong danh sách Kịch bản guided trên website mục tiêu "
+                "theo thứ tự; chỉ dừng khi hoàn thành các bước hoặc bị chặn rõ ràng."
+            ),
+        }
+    os_label = "iOS" if plat == "ios" else "Android"
+    return {
+        "breadth": (
+            f"Duyệt qua toàn bộ các tab và màn hình chính của ứng dụng {os_label} mục tiêu. "
+            "Bỏ qua màn giới thiệu hoặc chọn 'Dùng thử' / 'Xem mẫu' nếu gặp cổng đăng nhập. "
+            "Mở thử 1–2 màn chi tiết, cuộn xem nội dung dài rồi quay lại."
+        ),
+        "deep": (
+            f"Đi sâu vào các màn hình có biểu mẫu, tìm kiếm, bộ lọc hoặc trang chi tiết của ứng dụng {os_label}. "
+            "Thử mở dropdown, bộ chọn, nhập dữ liệu mẫu an toàn và kiểm tra phản hồi giao diện "
+            "trước khi quay lại."
+        ),
+        "overlays": (
+            f"Tập trung mở các thành phần lớp phủ và trạng thái biên của ứng dụng {os_label}: "
+            "menu điều hướng, bộ lọc, hộp thoại xác nhận, bottom-sheet, danh sách rỗng hoặc mục tìm kiếm "
+            "không có kết quả."
+        ),
+        "chaos": (
+            f"Kiểm tra độ bền giao diện ứng dụng {os_label}: cuộn nhanh lên/xuống, chuyển tab liên tiếp, "
+            "mở/đóng hộp thoại hoặc sheet, nhập chuỗi dài vào ô tìm kiếm và bấm Back giữa chừng để "
+            "phát hiện kẹt hoặc vỡ bố cục."
+        ),
+        "guided": (
+            f"Thực hiện đúng và đầy đủ từng bước trong danh sách Kịch bản guided trên ứng dụng {os_label} "
+            "theo thứ tự; chỉ dừng khi hoàn thành các bước hoặc bị chặn rõ ràng."
+        ),
+    }
+
+
+def default_mission_for_platform(platform: str = "android", strategy: str = "breadth") -> str:
+    """Return a platform- and strategy-appropriate default exploration mission."""
+    presets = mission_presets_for_platform(platform)
+    strat = (strategy or "breadth").strip().lower()
+    return presets.get(strat, presets["breadth"])
 
 DEFAULT_MODELS: dict[str, str] = {
     "gemini": "gemini-2.5-flash",

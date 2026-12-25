@@ -23,10 +23,34 @@ def _attach_local_platform_tools() -> None:
         os.environ["PATH"] = f"{pt_dir}{os.pathsep}{current}" if current else str(pt_dir)
 
 
+def _pause_if_double_clicked(interactive_launch: bool, exit_code: int) -> None:
+    """Keep the console window open on error when launched via double-click."""
+    if not interactive_launch or exit_code == 0 or not getattr(sys, "frozen", False):
+        return
+    try:
+        if sys.stdin and sys.stdin.isatty():
+            input("\nĐã xảy ra lỗi khi khởi chạy. Nhấn Enter để đóng cửa sổ...")
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
     configure_utf8_stdio()
     multiprocessing.freeze_support()
     _attach_local_platform_tools()
     # Double-clicking UiVisualQA.exe with no args launches the Visual Control Panel.
-    argv = sys.argv[1:] if len(sys.argv) > 1 else ["ui"]
-    raise SystemExit(main(argv))
+    double_clicked = len(sys.argv) <= 1
+    argv = sys.argv[1:] if not double_clicked else ["ui"]
+    code = 1
+    try:
+        code = main(argv)
+    except Exception as exc:
+        print(f"\n[LOI] Không thể khởi chạy UI Visual QA: {exc}", file=sys.stderr)
+        print(
+            "Gợi ý: Hãy chắc chắn bạn đã GIẢI NÉN file .zip ra thư mục riêng "
+            "(ví dụ D:\\UiVisualQA) trước khi nháy đúp UiVisualQA.exe.",
+            file=sys.stderr,
+        )
+        code = 1
+    _pause_if_double_clicked(double_clicked, code)
+    raise SystemExit(code)

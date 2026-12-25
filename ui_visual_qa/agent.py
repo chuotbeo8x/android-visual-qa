@@ -329,6 +329,7 @@ def _build_explore_prompt(
     strategy: str = "breadth",
     scenarios: list[str] | None = None,
     forbidden_labels: list[str] | None = None,
+    platform: str = "android",
 ) -> str:
     hist_lines = []
     for rec in history[-8:]:
@@ -347,12 +348,20 @@ def _build_explore_prompt(
         seen_hint += (
             f"\nCẢNH BÁO KẸT: Hành động trước không đổi được màn hình ({stuck_count} lần liên tiếp)."
         )
+    is_web = (platform or "android").strip().lower() == "web"
+    target_kind = "Website mục tiêu" if is_web else "App mục tiêu"
     out_of_app = ""
     if current_package and current_package != target_package:
-        out_of_app = (
-            f"\nCHÚ Ý: Hiện đang ở ngoài app mục tiêu ({current_package} != {target_package}). "
-            "Hãy bấm `back` để quay lại app."
-        )
+        if is_web:
+            out_of_app = (
+                f"\nCHÚ Ý: Hiện đang ở ngoài website mục tiêu ({current_package} != {target_package}). "
+                "Hãy bấm `back` để quay lại trang mục tiêu."
+            )
+        else:
+            out_of_app = (
+                f"\nCHÚ Ý: Hiện đang ở ngoài app mục tiêu ({current_package} != {target_package}). "
+                "Hãy bấm `back` để quay lại app."
+            )
 
     strategy_text = STRATEGY_INSTRUCTIONS.get(strategy, STRATEGY_INSTRUCTIONS["breadth"])
     scenario_block = ""
@@ -366,7 +375,7 @@ def _build_explore_prompt(
     return (
         f"Mục tiêu: {mission}\n"
         f"{strategy_text}\n"
-        f"App mục tiêu: {target_package} | Kích thước màn: {screen_size[0]}x{screen_size[1]}\n"
+        f"{target_kind}: {target_package} | Kích thước màn: {screen_size[0]}x{screen_size[1]}\n"
         f"Bước: {step_index}/{max_steps} | Chữ ký màn: {screen_sig[:6]} | "
         f"Số màn khác nhau đã thấy: {len(visited_sigs)}{seen_hint}{out_of_app}"
         f"{scenario_block}{forbid_block}\n"
@@ -978,6 +987,7 @@ class ExplorationAgent:
                     strategy=self.config.strategy,
                     scenarios=self.config.scenarios,
                     forbidden_labels=self.config.forbidden_labels,
+                    platform=self.config.platform,
                 )
                 image_for_vlm = som_path or shot_path
                 try:

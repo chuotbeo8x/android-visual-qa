@@ -49,8 +49,9 @@ Công cụ mã nguồn mở tự động kiểm thử giao diện **Android (USB
    - Guardrail `--forbid-label` chặn cứng thao tác nguy hiểm (*xoá tài khoản, SOS, thanh toán...*).
    - Smoke Assertions tất định: `--expect-text` (bắt buộc xuất hiện) và `--forbid-text` (cấm xuất hiện, vd `500 Internal Error, undefined`).
 
-8. **Đa Checklist, Figma Compare, Bảng điều khiển Web UI & Quality Gate CI**
-   - 5 checklist dùng chung, độc lập ứng dụng: `default.md`, `accessibility.md`, `strict_release.md`, `figma_fidelity.md`, `web_responsive.md` (thêm/sửa/xoá ngay trên Web UI, lưu tại `custom_checklists/`).
+8. **Đa Checklist chuẩn nghiệp vụ, Figma Compare, Bảng điều khiển Web UI & Quality Gate CI**
+   - **9 checklist chuẩn hoá dùng chung** (độc lập ứng dụng, có đầy đủ tiêu chí Bắt chặt / Bỏ qua chống báo nhầm / Ma trận Severity, có thể ghép nhiều checklist cùng lúc hoặc thêm/sửa/xoá ngay trên Web UI lưu tại `custom_checklists/`):
+     - `default.md` (tổng quát đa nền tảng), `web_responsive.md` (Web Desktop/Tablet/Mobile), `accessibility.md` (WCAG 2.2 AA & phóng to chữ), `strict_release.md` (Go/No-Go trước release), `figma_fidelity.md` (đối chiếu Figma + điểm `fidelity_score`), `forms_and_data.md` (biểu mẫu, bảng dữ liệu, số liệu/tiền tệ), `states_and_overlays.md` (Empty/Loading/Error, Modal/Bottom-sheet/Toast), `i18n_and_typography.md` (đa ngôn ngữ, dấu tiếng Việt & font fallback), `webview_mobile.md` (HTML/WebView nhúng trong app mobile).
    - **`figma-compare`**: so sánh với ảnh export PNG hoặc **Figma REST API + Design Tokens**, tự cắt thanh hệ thống Android/iOS, chấm `fidelity_score / 100`, xuất ảnh **Side-by-Side**.
    - **Web Control Panel (`ui`)**: giao diện 3 bước gọn gàng, chạy local (`127.0.0.1:8765`, bảo vệ CSRF token, không lưu API key), tách biệt Android/iOS theo hệ điều hành và tích hợp chế độ Web.
    - Đóng gói sẵn **`UiVisualQA.exe`** ([`build-windows.yml`](.github/workflows/build-windows.yml)) và **`UiVisualQA-macOS.zip`** ([`build-macos.yml`](.github/workflows/build-macos.yml)).
@@ -58,31 +59,97 @@ Công cụ mã nguồn mở tự động kiểm thử giao diện **Android (USB
 
 ## Cài đặt & Mở nhanh
 
-### Dùng giao diện trực quan (khuyên dùng)
+### Cách 1: Tải bản chạy ngay — không cần cài Python (khuyên dùng)
+
+Bản đóng gói sẵn (**Windows `.exe`** / **macOS binary**) đã tích hợp sẵn **Python, Pillow và Playwright** (tự dùng Google Chrome / Microsoft Edge sẵn có trên máy).
+
+#### Windows (`UiVisualQA.exe`)
+1. Vào trang **[GitHub Releases](https://github.com/chuotbeo8x/ui-visual-qa/releases)** (hoặc mục *Artifacts* của [Build Windows](.github/workflows/build-windows.yml)) và tải **`UiVisualQA-Windows-x64.zip`**.
+2. **Giải nén toàn bộ file `.zip`** ra một thư mục riêng (ví dụ `D:\UiVisualQA`) — *không chạy trực tiếp bên trong cửa sổ file nén*.
+3. Nháy đúp **`UiVisualQA.exe`**:
+   - Nếu Windows hiện cảnh báo xanh *"Windows protected your PC"* (SmartScreen), bấm **More info** → **Run anyway**.
+   - Một cửa sổ dòng lệnh màu đen sẽ mở (**giữ nguyên cửa sổ này khi đang dùng**; đóng cửa sổ hoặc nhấn `Ctrl+C` để tắt) và trình duyệt tự động mở Bảng điều khiển tại `http://127.0.0.1:8765`.
+4. Trên Bảng điều khiển trình duyệt:
+   - **API Key**: dán trực tiếp key **Gemini / Claude / OpenAI** vào ô *API Key* (không cần gõ lệnh hay cấu hình biến môi trường), hoặc bật chế độ chỉ chạy bộ kiểm tra tĩnh (không cần AI).
+   - **Test Web**: chọn nền tảng **Web**, nhập URL và bấm **Chạy** (chỉ cần máy có sẵn Chrome hoặc Edge).
+   - **Test Android** *(tuỳ chọn)*: tải [Android Platform-Tools](https://developer.android.com/tools/releases/platform-tools), giải nén thư mục `platform-tools` (chứa `adb.exe`) đặt **ngay cạnh `UiVisualQA.exe`**, cắm điện thoại bật *USB Debugging* rồi bấm **Quét lại thiết bị**.
+
+#### macOS (`UiVisualQA`)
+1. Tải **`UiVisualQA-macOS.zip`** từ **[GitHub Releases](https://github.com/chuotbeo8x/ui-visual-qa/releases)** và giải nén ra thư mục riêng (ví dụ `~/Applications/UiVisualQA`).
+2. Mở Terminal tại thư mục đó để gỡ cảnh báo Gatekeeper lần đầu rồi chạy:
+   ```bash
+   xattr -cr ./UiVisualQA && chmod +x ./UiVisualQA
+   ./UiVisualQA
+   ```
+3. Trình duyệt sẽ tự mở `http://127.0.0.1:8765` (chế độ **iOS & Web**).
+
+---
+
+### Cách 2: Chạy từ mã nguồn (Python 3.10+)
+
+> **Lưu ý**: Gói `ui-visual-qa` hiện chưa phát hành lên PyPI, nên khi cài từ mã nguồn hãy cài bằng `.[web]` (trong thư mục repo) hoặc `playwright`, và **luôn dùng `python -m pip`** (thay vì gõ trần `pip`) để tránh lệch môi trường Python trên Windows.
+
+#### Dùng launcher script (nhanh nhất sau khi `git clone`)
+- **Windows**: nháy đúp [`Start-Visual-QA.bat`](Start-Visual-QA.bat) (tự cài Pillow & Playwright rồi mở Bảng điều khiển).
+- **macOS**: nháy đúp [`Start-Visual-QA.command`](Start-Visual-QA.command) (tự tạo `.venv`, cài Pillow & Playwright rồi mở Bảng điều khiển).
+
+#### Cài thủ công qua dòng lệnh (khuyên dùng `.venv`)
+
+**Windows (PowerShell):**
+```powershell
+git clone https://github.com/chuotbeo8x/ui-visual-qa.git
+cd ui-visual-qa
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+
+# Cài đủ cho cả Android & Web (Pillow + Playwright):
+python -m pip install -e ".[web]"
+# (hoặc: python -m pip install -r requirements.txt playwright)
+# Nếu chỉ test Android/audit ảnh (không cần Web): python -m pip install -r requirements.txt
+
+python -m ui_visual_qa ui
+```
+
+**macOS / Linux (Bash / Zsh):**
 ```bash
-# Cách 1: Tải UiVisualQA-Windows-x64.zip (hoặc UiVisualQA-macOS.zip) từ GitHub Actions
-#         rồi nháy đúp UiVisualQA.exe (hoặc chạy ./UiVisualQA trên macOS)
+git clone https://github.com/chuotbeo8x/ui-visual-qa.git
+cd ui-visual-qa
+python3 -m venv .venv
+source .venv/bin/activate
 
-# Cách 2: Dùng launcher script (Windows / macOS)
-#   Windows: nháy đúp Start-Visual-QA.bat
-#   macOS:   nháy đúp Start-Visual-QA.command
-
-# Cách 3: Chạy từ mã nguồn (Windows / macOS / Linux)
-python3 -m pip install -r requirements.txt
-# Tuỳ chọn nếu kiểm thử Web (ưu tiên dùng Chrome/Edge sẵn có trên máy):
-python3 -m pip install "ui-visual-qa[web]"   # hoặc: pip install playwright
+# Cài đủ cho cả Mobile & Web (Pillow + Playwright):
+python3 -m pip install -e ".[web]"
+# (hoặc: python3 -m pip install -r requirements.txt playwright)
 
 python3 -m ui_visual_qa ui
 ```
 
+> **Lưu ý trình duyệt**: Playwright tự ưu tiên dùng **Google Chrome** hoặc **Microsoft Edge** đã cài sẵn trên máy. Chỉ khi máy chưa có Chrome/Edge (hoặc chạy trên server Linux headless) mới cần chạy thêm: `python -m playwright install chromium`.
+
 ### Kiểm tra môi trường CLI
 ```bash
-python3 -m ui_visual_qa doctor
-python3 -m ui_visual_qa profiles
+python -m ui_visual_qa doctor      # macOS/Linux: python3 -m ui_visual_qa doctor
+python -m ui_visual_qa profiles
 ```
 
-## Cấu hình Vision LLM
+## Cấu hình Vision LLM (khi dùng CLI)
 
+*(Nếu dùng Bảng điều khiển Web UI, bạn có thể dán trực tiếp API Key ngay trên giao diện — không cần đặt biến môi trường.)*
+
+**Windows (PowerShell):**
+```powershell
+$env:GEMINI_API_KEY="your-key"      # hoặc ANTHROPIC_API_KEY / OPENAI_API_KEY
+# tuỳ chọn: $env:VLM_PROVIDER="gemini"  # gemini | claude | openai
+# tuỳ chọn: $env:OPENAI_BASE_URL="https://openrouter.ai/api/v1"
+# tuỳ chọn: $env:VLM_MODEL="gemini-2.5-flash"; $env:VLM_QA_MODEL="gemini-2.5-pro"
+```
+
+**Windows (CMD):**
+```cmd
+set GEMINI_API_KEY=your-key
+```
+
+**macOS / Linux (Bash / Zsh):**
 ```bash
 export GEMINI_API_KEY="your-key"      # hoặc ANTHROPIC_API_KEY / OPENAI_API_KEY
 # tuỳ chọn: export VLM_PROVIDER=gemini | claude | openai

@@ -23,7 +23,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install dependencies & PyInstaller
-        run: python -m pip install --upgrade pip -r requirements.txt pyinstaller
+        run: python -m pip install --upgrade pip -r requirements.txt playwright pyinstaller
 
       - name: Run unit tests on Windows
         run: python -m unittest discover -s tests -v
@@ -33,11 +33,19 @@ jobs:
           pyinstaller --noconfirm --clean --onefile --name UiVisualQA `
             --add-data "checklists;checklists" `
             --add-data "configs;configs" `
+            --collect-all playwright `
+            --hidden-import greenlet `
             windows_entry.py
 
       - name: Smoke test frozen executable
+        shell: pwsh
         run: |
-          .\dist\UiVisualQA.exe doctor
+          $doctor = .\dist\UiVisualQA.exe doctor
+          $doctor
+          if (-not ($doctor -match '\[OK\] Playwright:')) {
+            Write-Error "Playwright was not bundled into UiVisualQA.exe"
+            exit 1
+          }
           .\dist\UiVisualQA.exe profiles
 
       - name: Package Windows ZIP bundle
@@ -49,16 +57,38 @@ jobs:
           @"
           UI Visual QA (Android & Web) - Huong dan nhanh tren Windows
           ===========================================================
-          1. Giai nen thu muc nay ra vi tri bat ky (vi du: D:\UiVisualQA).
-          2. Neu test Android va may chua co adb, tai Google platform-tools (Windows),
-             giai nen thu muc "platform-tools" (chua adb.exe) dat NGAY CANH UiVisualQA.exe.
-          3. Cam dien thoai Android qua USB (bat USB Debugging) va bam Cho phep.
-          4. Nhay dup UiVisualQA.exe -> trinh duyet se tu mo Bang dieu khien (Android & Web)!
-          5. Hoac chay CLI:
-             UiVisualQA.exe doctor
-             UiVisualQA.exe profiles
-             UiVisualQA.exe run --apk app.apk --package com.example.app
-             UiVisualQA.exe run --url https://example.com --matrix web-desktop,web-mobile
+          Ban nay DA DONG GOI SAN Python, Pillow va Playwright — KHONG CAN CAI PYTHON!
+
+          BUOC 1 — GIAI NEN:
+          - Giai nen TOAN BO file .zip nay ra mot thu muc rieng (vi du: D:\UiVisualQA).
+          - KHONG chay truc tiep ben trong cua so file .zip.
+
+          BUOC 2 — MO UNG DUNG:
+          - Nhay dup vao file UiVisualQA.exe.
+          - Neu Windows hien canh bao xanh "Windows protected your PC" (SmartScreen):
+            bam "More info" -> chon "Run anyway".
+          - Mot cua so den se mo (GIU NGUYEN cua so nay khi dang dung) va trinh duyet
+            se tu dong mo Bang dieu khien tai: http://127.0.0.1:8765
+
+          BUOC 3 — CHAY KIEM THU TREN TRINH DUYET:
+          - Dan API Key (Gemini / Claude / OpenAI) truc tiep vao o "API Key" tren giao dien
+            (hoac bat che do khong dung AI / static check).
+          - Test WEB: chon nen tang "Web", nhap URL va bam Chay.
+            (May chi can co san Google Chrome hoac Microsoft Edge.)
+          - Test ANDROID (tuy chon):
+            1) Tai Google Android platform-tools (Windows), giai nen thu muc "platform-tools"
+               (chua adb.exe) dat NGAY CANH file UiVisualQA.exe.
+            2) Cam dien thoai Android qua USB, bat "USB Debugging" va bam Cho phep.
+            3) Tren Bang dieu khien chon "Android", bam "Quet lai thiet bi" va bam Chay.
+
+          BUOC 4 — TAT UNG DUNG:
+          - Dong cua so den (hoac nhan Ctrl+C trong cua so den).
+
+          DUNG QUA DONG LENH (TUY CHON CHO DEV/CI):
+            UiVisualQA.exe doctor
+            UiVisualQA.exe profiles
+            UiVisualQA.exe run --url https://example.com --matrix web-desktop,web-mobile
+            UiVisualQA.exe run --apk app.apk --package com.example.app
           "@ | Set-Content -Path pkg\Huong-Dan-Nhanh-Windows.txt -Encoding UTF8
           Compress-Archive -Path pkg\* -DestinationPath UiVisualQA-Windows-x64.zip -Force
 

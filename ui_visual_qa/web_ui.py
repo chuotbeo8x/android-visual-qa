@@ -40,6 +40,7 @@ from .config import (
     VlmConfig,
     default_mission_for_platform,
     detect_provider,
+    mission_presets_for_platform,
     parse_profile_spec,
     resolve_checklist_path,
     resolve_custom_checklists_dir,
@@ -242,6 +243,23 @@ def _sanitize_checklist_filename(raw_name: str) -> str:
     return raw
 
 
+def _extract_checklist_title(path: Path) -> str:
+    """Extract the first Markdown heading as a concise human-readable title."""
+    try:
+        for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            if line.startswith("#"):
+                heading = line.lstrip("#").strip()
+                if heading:
+                    return heading[:120]
+            break
+    except OSError:
+        pass
+    return path.stem
+
+
 def _list_checklists(custom_dir: Path | None = None) -> list[dict[str, Any]]:
     cdir = Path(custom_dir) if custom_dir is not None else resolve_custom_checklists_dir()
     builtin_names: set[str] = set()
@@ -259,9 +277,11 @@ def _list_checklists(custom_dir: Path | None = None) -> list[dict[str, Any]]:
         overridden = is_builtin and is_custom
         source = "overridden" if overridden else ("custom" if is_custom else "builtin")
         rel_path = f"custom_checklists/{fname}" if is_custom else f"checklists/{fname}"
+        file_path = (cdir / fname) if is_custom else (CHECKLISTS_DIR / fname)
         items.append(
             {
                 "name": Path(fname).stem,
+                "title": _extract_checklist_title(file_path),
                 "path": rel_path,
                 "filename": fname,
                 "builtin": is_builtin,
@@ -441,10 +461,13 @@ def _build_run_config_from_payload(
             return [t.strip() for t in val.replace("\n", ",").split(",") if t.strip()]
         return [str(t).strip() for t in val if str(t).strip()]
 
+    strategy_val = str(payload.get("strategy") or "breadth").strip().lower()
     mask_selectors = _split_list(payload.get("mask_selectors"))
     expect_texts = _split_list(payload.get("expect_texts"))
     forbid_texts = _split_list(payload.get("forbid_texts"))
-    mission_val = str(payload.get("mission") or "").strip() or default_mission_for_platform(platform)
+    mission_val = str(payload.get("mission") or "").strip() or default_mission_for_platform(
+        platform, strategy=strategy_val
+    )
 
     cfg = RunConfig(
         apk_path=Path(apk_str) if apk_str else None,
@@ -475,7 +498,7 @@ def _build_run_config_from_payload(
         density=int(density_val) if str(density_val or "").strip() else None,
         font_scale=float(font_val) if str(font_val or "").strip() else None,
         grant_permissions=bool(payload.get("grant_permissions", True)),
-        strategy=str(payload.get("strategy") or "breadth").strip().lower(),
+        strategy=strategy_val,
         scenarios=scenarios,
         forbidden_labels=forbidden,
         deep_links=deep_links,
@@ -1475,10 +1498,6 @@ def _render_ui_html(csrf_token: str, ui_platform: str = "android") -> str:
   .history-title {{ font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
   .history-meta {{ color: var(--muted); font-size: 11.5px; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 2px; font-variant-numeric: tabular-nums; }}
 
-  /* Full-width Report Preview */
-  .report-preview-wrap {{ margin-top: 16px; }}
-  iframe#report-frame {{ width: 100%; height: 560px; border: 1px solid var(--border); border-radius: 10px; background: #fff; }}
-
   /* Modal */
   .modal {{
     position: fixed;
@@ -1706,8 +1725,8 @@ def _render_ui_html(csrf_token: str, ui_platform: str = "android") -> str:
               <div class="dropzone" id="apk-drop">
                 {drop_html}
                 <small>{drop_sub}</small>
-                <input type="file" id="apk-file" accept="{file_accept}" style="display:none">
               </div>
+              <input type="file" id="apk-file" accept="{file_accept}" style="display:none">
               <div class="field" style="margin-bottom:0;">
                 <label id="app-path-label" for="apk_path" class="sr-only">{app_path_label}</label>
                 <div class="input-with-btn">
@@ -1846,24 +1865,15 @@ def _render_ui_html(csrf_token: str, ui_platform: str = "android") -> str:
         <div class="chip-grid" id="checklist-grid"></div>
 
         <details class="adv" id="adv-scope-details">
-          <summary id="adv-scope-summary">Thiết lập nâng cao <span class="hint-inline">(Chiến lược AI, Guardrail, Quy tắc nhanh)</span></summary>
+          <summary id="adv-scope-summary">Thiết lập nâng cao <span class="hint-inline">(Chiến lược &amp; Nhiệm vụ AI, Quality Gate, Assertions, Chống báo nhầm)</span></summary>
           <div class="adv-body">
-            <div id="matrix-custom-wrap" class="field">
-              <label for="custom_profile">Profile màn hình tuỳ chỉnh <span class="hint-inline">(tuỳ chọn)</span></label>
-              <input type="text" id="custom_profile" placeholder="vd: mini_dark:dark=1,font=1.3,size=720x1280,orient=landscape">
-            </div>
-
-            <div class="field">
-              <label for="extra_checklist_rules">Quy tắc bổ sung nhanh <span class="hint-inline">(áp dụng riêng cho lần chạy này, không cần tạo file)</span></label>
-              <textarea id="extra_checklist_rules" placeholder="VD: Nút Thanh toán phải luôn hiển thị rõ&#10;Không để sót chữ tiếng Anh ở trang chủ"></textarea>
-            </div>
-
+            <!-- Group A: AI Exploration Strategy, Mission & Guardrail (run only — top priority in run mode) -->
             <div id="strategy-card">
-              <div class="adv-group-title">Chiến lược khám phá &amp; Quality Gate</div>
-              <div class="grid-3">
+              <div class="adv-group-title" style="margin-top:0;">Chiến lược khám phá AI &amp; Guardrail</div>
+              <div class="grid-2">
                 <div class="field">
                   <label for="strategy">Chiến lược AI</label>
-                  <select id="strategy">
+                  <select id="strategy" onchange="onStrategyChange();updateCliPreview()">
                     <option value="breadth">Quét rộng (breadth)</option>
                     <option value="deep">Đi sâu form (deep)</option>
                     <option value="chaos">Stress lỗi (chaos)</option>
@@ -1871,8 +1881,43 @@ def _render_ui_html(csrf_token: str, ui_platform: str = "android") -> str:
                   </select>
                 </div>
                 <div class="field"><label for="max_steps">Số bước tối đa</label><input type="number" id="max_steps" value="15" min="1" max="100"></div>
+              </div>
+
+              <div class="field">
+                <div class="sub-label" style="margin-bottom:5px;">
+                  <label for="mission" style="margin:0;">Nhiệm vụ AI (Mission) <span class="hint-inline">(lộ trình AI điều hướng; tiêu chí chấm lỗi nằm ở Checklist)</span></label>
+                  <div class="btn-row" style="gap:4px;">
+                    <button type="button" class="btn btn-xs" onclick="applyMissionPreset('breadth')" title="Duyệt tổng quan các màn/trang chính">Tổng quan</button>
+                    <button type="button" class="btn btn-xs" onclick="applyMissionPreset('deep')" title="Đi sâu vào biểu mẫu, bộ lọc, nhập liệu">Form</button>
+                    <button type="button" class="btn btn-xs" onclick="applyMissionPreset('overlays')" title="Kiểm tra modal, menu, dropdown, trạng thái rỗng">Popup/Biên</button>
+                    <button type="button" class="btn btn-xs" onclick="applyMissionPreset('chaos')" title="Cuộn nhanh, đổi tab, nhập chuỗi dài để stress layout">Stress</button>
+                    <button type="button" class="btn btn-xs btn-ghost" onclick="resetMissionDefault()" title="Khôi phục nhiệm vụ mặc định theo nền tảng &amp; chiến lược">Mặc định</button>
+                  </div>
+                </div>
+                <textarea id="mission" style="min-height:92px;"></textarea>
+              </div>
+              <div class="field hidden" id="scenarios-wrap">
+                <label for="scenarios">Kịch bản guided <span class="hint-inline">(mỗi dòng 1 bước AI cần đi theo thứ tự)</span></label>
+                <textarea id="scenarios" placeholder="Mở màn cài đặt&#10;Chuyển tab lịch"></textarea>
+              </div>
+              <div class="grid-2">
+                <div class="field" id="deep-links-wrap">
+                  <label for="deep_links" id="deep-links-label">Deep Links <span class="hint-inline">(mỗi dòng 1 URI)</span></label>
+                  <textarea id="deep_links" placeholder="myapp://settings"></textarea>
+                </div>
                 <div class="field">
-                  <label for="fail_on">Ngưỡng chặn lỗi</label>
+                  <label for="forbidden_labels">Nhãn cấm bấm (Guardrail) <span class="hint-inline">(cách nhau dấu phẩy)</span></label>
+                  <textarea id="forbidden_labels" placeholder="xoá tài khoản, đăng xuất, sos, thanh toán"></textarea>
+                </div>
+              </div>
+            </div>
+
+            <!-- Group B: Quality Gate & False-Positive Controls (ALL modes) -->
+            <div id="quality-gate-card">
+              <div class="adv-group-title" id="quality-gate-title">Tiêu chí Đạt/Trượt (Quality Gate) &amp; Chống báo nhầm</div>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="fail_on">Ngưỡng chặn lỗi (Quality Gate)</label>
                   <select id="fail_on">
                     <option value="none">Không chặn (none)</option>
                     <option value="critical">Critical</option>
@@ -1881,27 +1926,27 @@ def _render_ui_html(csrf_token: str, ui_platform: str = "android") -> str:
                     <option value="low">Low</option>
                   </select>
                 </div>
-              </div>
-
-              <div class="field"><label for="mission">Nhiệm vụ AI (Mission)</label><textarea id="mission"></textarea></div>
-              <div class="grid-2">
-                <div class="field"><label for="scenarios">Kịch bản guided <span class="hint-inline">(mỗi dòng 1 mục)</span></label><textarea id="scenarios" placeholder="Mở màn cài đặt&#10;Chuyển tab lịch"></textarea></div>
-                <div class="field"><label for="deep_links">Deep Links <span class="hint-inline">(mỗi dòng 1 URI)</span></label><textarea id="deep_links" placeholder="myapp://settings"></textarea></div>
-              </div>
-
-              <div class="adv-group-title">An toàn &amp; Tuỳ chọn thiết bị</div>
-              <div class="field"><label for="forbidden_labels">Nhãn cấm bấm (Guardrail, cách nhau dấu phẩy)</label><input type="text" id="forbidden_labels" placeholder="xoá tài khoản, đăng xuất, sos, thanh toán"></div>
-              <div class="adv-group-title">Chống báo nhầm &amp; Khẳng định (Assertions)</div>
-              <div class="grid-2">
-                <div class="field">
-                  <label for="ignore_regions">Vùng bỏ qua khi diff <span class="hint-inline">(ymin,xmin,ymax,xmax; ...)</span></label>
-                  <input type="text" id="ignore_regions" placeholder="0,0,60,1000; 940,0,1000,1000" oninput="updateCliPreview()">
-                </div>
                 <div class="field">
                   <label for="ignore_file">File lỗi đã biết <span class="hint-inline">(JSON ignore rules)</span></label>
                   <input type="text" id="ignore_file" placeholder=".vqa-ignore.json" oninput="updateCliPreview()">
                 </div>
               </div>
+              <div id="ignore-regions-wrap" class="field">
+                <label for="ignore_regions">Vùng bỏ qua khi diff <span class="hint-inline">(ymin,xmin,ymax,xmax; thang 0..1000)</span></label>
+                <input type="text" id="ignore_regions" placeholder="0,0,60,1000; 940,0,1000,1000" oninput="updateCliPreview()">
+              </div>
+              <div class="field">
+                <label for="extra_checklist_rules">Quy tắc bổ sung nhanh <span class="hint-inline">(áp dụng riêng cho lần chạy này, không cần tạo file)</span></label>
+                <textarea id="extra_checklist_rules" placeholder="VD: Nút Thanh toán phải luôn hiển thị rõ&#10;Không để sót chữ tiếng Anh ở trang chủ"></textarea>
+              </div>
+              <div class="chip-grid" style="margin-bottom:4px;">
+                <label class="chk-chip"><input type="checkbox" id="detectors_enabled" checked> Dò lỗi static/pixel tự động</label>
+              </div>
+            </div>
+
+            <!-- Group C: Smoke Assertions (run & replay) -->
+            <div id="assertions-card">
+              <div class="adv-group-title">Khẳng định tự động (Smoke Assertions)</div>
               <div class="grid-2">
                 <div class="field">
                   <label for="expect_texts">Chuỗi bắt buộc xuất hiện <span class="hint-inline">(cách nhau dấu phẩy)</span></label>
@@ -1912,12 +1957,25 @@ def _render_ui_html(csrf_token: str, ui_platform: str = "android") -> str:
                   <input type="text" id="forbid_texts" placeholder="500 Internal Error, undefined" oninput="updateCliPreview()">
                 </div>
               </div>
+            </div>
+
+            <!-- Group D: Custom Matrix Profile (run & replay) -->
+            <div id="matrix-custom-wrap">
+              <div class="adv-group-title">Mở rộng chế độ màn hình (Custom Profile)</div>
+              <div class="field">
+                <label for="custom_profile">Profile màn hình tuỳ chỉnh <span class="hint-inline">(tuỳ chọn)</span></label>
+                <input type="text" id="custom_profile" placeholder="vd: mini_dark:dark=1,font=1.3,size=720x1280,orient=landscape">
+              </div>
+            </div>
+
+            <!-- Group E: Mobile Device Runtime Options (run & replay, Mobile only) -->
+            <div id="device-opts-card">
+              <div class="adv-group-title">Tuỳ chọn thiết bị di động</div>
               <div class="chip-grid">
-                <label class="chk-chip"><input type="checkbox" id="keep_awake" checked> Giữ sáng màn hình</label>
-                <label class="chk-chip"><input type="checkbox" id="disable_animations" checked> Tắt animation</label>
-                <label class="chk-chip"><input type="checkbox" id="record_video"> Quay video MP4</label>
-                <label class="chk-chip"><input type="checkbox" id="clear_data_before_run"> Xoá data trước khi chạy</label>
-                <label class="chk-chip"><input type="checkbox" id="detectors_enabled" checked> Dò lỗi static/pixel tự động</label>
+                <label class="chk-chip" id="opt-keep-awake-wrap"><input type="checkbox" id="keep_awake" checked> Giữ sáng màn hình</label>
+                <label class="chk-chip" id="opt-disable-anim-wrap"><input type="checkbox" id="disable_animations" checked> Tắt animation</label>
+                <label class="chk-chip" id="opt-record-video-wrap"><input type="checkbox" id="record_video"> Quay video MP4</label>
+                <label class="chk-chip" id="opt-clear-data-wrap"><input type="checkbox" id="clear_data_before_run"> Xoá data trước khi chạy</label>
               </div>
             </div>
           </div>
@@ -1984,15 +2042,6 @@ def _render_ui_html(csrf_token: str, ui_platform: str = "android") -> str:
       </section>
     </aside>
   </div>
-
-  <!-- Full-width report preview -->
-  <section class="card report-preview-wrap hidden" id="report-preview-card">
-    <div class="card-head">
-      <h2 class="card-title">Xem nhanh báo cáo vừa chạy</h2>
-      <a class="btn btn-sm" id="btn-open-report-2" href="#" target="_blank">Mở tab mới ↗</a>
-    </div>
-    <iframe id="report-frame" src="about:blank" title="Xem nhanh báo cáo HTML"></iframe>
-  </section>
 </main>
 
 <!-- Checklist Editor Modal -->
@@ -2104,6 +2153,95 @@ function updateStep1Title() {{
   }}
 }}
 
+function escAttr(str) {{
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}}
+
+function onStrategyChange() {{
+  const strat = document.getElementById('strategy')?.value || 'breadth';
+  const wrap = document.getElementById('scenarios-wrap');
+  if (wrap) wrap.classList.toggle('hidden', strat !== 'guided');
+  syncDefaultMission(activePlatform(), strat);
+}}
+
+function syncScopeVisibility() {{
+  const needDev = (CURRENT_MODE === 'run' || CURRENT_MODE === 'replay');
+  const plat = activePlatform();
+  const isWeb = plat === 'web';
+  const isIos = plat === 'ios';
+
+  document.getElementById('matrix-card')?.classList.toggle('hidden', !needDev);
+  document.getElementById('matrix-custom-wrap')?.classList.toggle('hidden', !needDev);
+  document.getElementById('strategy-card')?.classList.toggle('hidden', CURRENT_MODE !== 'run');
+  document.getElementById('assertions-card')?.classList.toggle('hidden', !needDev);
+  document.getElementById('device-opts-card')?.classList.toggle('hidden', !needDev || isWeb);
+  document.getElementById('ignore-regions-wrap')?.classList.toggle('hidden', CURRENT_MODE === 'figma-compare');
+
+  // Platform-specific mobile device flags (keep_awake & record_video are Android ADB only)
+  document.getElementById('opt-keep-awake-wrap')?.classList.toggle('hidden', isIos || isWeb);
+  document.getElementById('opt-record-video-wrap')?.classList.toggle('hidden', isIos || isWeb);
+
+  // Platform-specific placeholders/labels in Card 3
+  const customProf = document.getElementById('custom_profile');
+  if (customProf) {{
+    customProf.placeholder = isWeb
+      ? 'vd: laptop_dark:dark=1,size=1280x800'
+      : 'vd: mini_dark:dark=1,font=1.3,size=720x1280,orient=landscape';
+  }}
+  const dlLabel = document.getElementById('deep-links-label');
+  const dlInput = document.getElementById('deep_links');
+  if (dlLabel && dlInput) {{
+    if (isWeb) {{
+      dlLabel.innerHTML = 'URL phụ cần mở thêm <span class="hint-inline">(mỗi dòng 1 URL)</span>';
+      dlInput.placeholder = 'https://example.com/pricing\\nhttps://example.com/contact';
+    }} else {{
+      dlLabel.innerHTML = 'Deep Links <span class="hint-inline">(mỗi dòng 1 URI)</span>';
+      dlInput.placeholder = 'myapp://settings';
+    }}
+  }}
+
+  const qgTitle = document.getElementById('quality-gate-title');
+  if (qgTitle) qgTitle.style.marginTop = (CURRENT_MODE === 'run') ? '' : '0';
+
+  const advSum = document.getElementById('adv-scope-summary');
+  if (advSum) {{
+    if (CURRENT_MODE === 'run') {{
+      advSum.innerHTML = 'Thiết lập nâng cao <span class="hint-inline">(Chiến lược &amp; Nhiệm vụ AI, Quality Gate, Assertions, Chống báo nhầm)</span>';
+    }} else if (CURRENT_MODE === 'replay') {{
+      advSum.innerHTML = 'Thiết lập nâng cao <span class="hint-inline">(Quality Gate, Assertions, Chống báo nhầm, Quy tắc nhanh)</span>';
+    }} else {{
+      advSum.innerHTML = 'Thiết lập nâng cao <span class="hint-inline">(Quality Gate, Chống báo nhầm, Quy tắc nhanh)</span>';
+    }}
+  }}
+  onStrategyChange();
+}}
+
+function preferredDefaultChecklistName() {{
+  if (CURRENT_MODE === 'figma-compare') return 'figma_fidelity';
+  if ((CURRENT_MODE === 'run' || CURRENT_MODE === 'replay') && activePlatform() === 'web') return 'web_responsive';
+  return 'default';
+}}
+
+function syncDefaultChecklistIfUnmodified() {{
+  const checks = [...document.querySelectorAll('.chk-chk')];
+  if (!checks.length) return;
+  const selected = checks.filter(el => el.checked).map(el => (el.dataset.filename || '').replace(/\\.md$/i, ''));
+  const autoDefaults = new Set(['default', 'web_responsive', 'figma_fidelity']);
+  // Only auto-switch when user hasn't customized beyond a single built-in default checklist.
+  if (selected.length === 0 || (selected.length === 1 && autoDefaults.has(selected[0]))) {{
+    const want = preferredDefaultChecklistName();
+    const hasWant = checks.some(el => (el.dataset.filename || '').replace(/\\.md$/i, '') === want);
+    const target = hasWant ? want : 'default';
+    checks.forEach(el => {{
+      el.checked = ((el.dataset.filename || '').replace(/\\.md$/i, '') === target);
+    }});
+  }}
+}}
+
 function setMode(mode) {{
   CURRENT_MODE = mode;
   document.querySelectorAll('#mode-tabs .tab').forEach(b => {{
@@ -2125,16 +2263,9 @@ function setMode(mode) {{
   document.getElementById('compare-section').classList.toggle('hidden', mode !== 'compare');
   document.getElementById('figma-section').classList.toggle('hidden', mode !== 'figma-compare');
   document.getElementById('baseline-opt-section').classList.toggle('hidden', mode === 'compare' || mode === 'figma-compare');
-  document.getElementById('matrix-card').classList.toggle('hidden', !needDev);
-  document.getElementById('matrix-custom-wrap').classList.toggle('hidden', !needDev);
-  document.getElementById('strategy-card').classList.toggle('hidden', mode !== 'run');
   document.getElementById('no-vlm-wrap').classList.toggle('hidden', needDev);
-  const advSum = document.getElementById('adv-scope-summary');
-  if (advSum) {{
-    advSum.innerHTML = mode === 'run'
-      ? 'Thiết lập nâng cao <span class="hint-inline">(Chiến lược AI, Guardrail, Quy tắc nhanh)</span>'
-      : 'Quy tắc bổ sung nhanh <span class="hint-inline">(tuỳ chọn cho lần chạy này)</span>';
-  }}
+  syncScopeVisibility();
+  syncDefaultChecklistIfUnmodified();
   updateStep1Title();
   updateScopeSummary();
   updateCliPreview();
@@ -2163,15 +2294,17 @@ function renderEnv(env) {{
   if (webEnv.playwright_installed) {{
     pills.push(`<span class="pill ok" title="Playwright sẵn sàng${{browserNames ? ' (' + browserNames + ')' : ''}}">Web OK</span>`);
   }} else {{
-    pills.push(`<span class="pill warn" title="Cài thêm bằng: pip install playwright">Web thiếu Playwright</span>`);
+    pills.push(`<span class="pill warn" title="Cài thêm bằng: python -m pip install playwright">Web thiếu Playwright</span>`);
   }}
   const webHint = document.getElementById('web-env-hint');
   if (webHint) {{
     if (webEnv.playwright_installed) {{
       const bText = browserNames ? `Phát hiện trình duyệt: <strong>${{browserNames}}</strong>.` : 'Dùng Chromium của Playwright.';
       webHint.innerHTML = `<strong>Web (Playwright) sẵn sàng.</strong> ${{bText}} Tự bắt lỗi JS console, HTTP 4xx/5xx, ảnh vỡ và tràn ngang responsive.`;
+    }} else if (webEnv.is_frozen) {{
+      webHint.innerHTML = `<strong>Bản đóng gói này chưa tích hợp Playwright.</strong> Hãy tải bản phát hành mới nhất (đã kèm sẵn Playwright) hoặc chạy từ mã nguồn Python (<code>python -m pip install -r requirements.txt playwright</code>).`;
     }} else {{
-      webHint.innerHTML = `<strong>Chưa cài Playwright.</strong> Chạy <code>pip install "ui-visual-qa[web]"</code> để bật kiểm thử Web (tự dùng Chrome/Edge sẵn có trên máy).`;
+      webHint.innerHTML = `<strong>Chưa cài Playwright.</strong> Chạy <code>python -m pip install playwright</code> (hoặc <code>python -m pip install -e ".[web]"</code> trong thư mục mã nguồn) rồi mở lại app để bật kiểm thử Web (tự dùng Chrome/Edge sẵn có trên máy).`;
     }}
   }}
   ['gemini', 'claude', 'openai'].forEach(p => {{
@@ -2197,15 +2330,49 @@ function dropzonePlaceholderHtml(isIos) {{
     : '<span><strong>Thả file .apk</strong> hoặc bấm để chọn</span><small>Tự động đọc Package</small>';
 }}
 
-function syncDefaultMission(plat) {{
+function allKnownMissionDefaults() {{
+  const set = new Set();
+  const add = v => {{ const s = String(v || '').trim(); if (s) set.add(s); }};
+  add(APP_STATE?.default_mission);
+  Object.values(APP_STATE?.default_missions || {{}}).forEach(add);
+  Object.values(APP_STATE?.mission_presets || {{}}).forEach(platMap => {{
+    Object.values(platMap || {{}}).forEach(add);
+  }});
+  return set;
+}}
+
+function missionFor(plat, key = 'breadth') {{
+  const platPresets = (APP_STATE && APP_STATE.mission_presets && APP_STATE.mission_presets[plat]) || {{}};
+  if (platPresets[key]) return platPresets[key];
+  const map = (APP_STATE && APP_STATE.default_missions) || {{}};
+  return map[plat] || APP_STATE?.default_mission || '';
+}}
+
+function syncDefaultMission(plat, strat) {{
   const el = document.getElementById('mission');
   if (!el) return;
-  const map = (APP_STATE && APP_STATE.default_missions) || {{}};
-  const defaults = new Set([APP_STATE?.default_mission || '', ...Object.values(map)].map(s => String(s || '').trim()).filter(Boolean));
+  const s = strat || document.getElementById('strategy')?.value || 'breadth';
+  const defaults = allKnownMissionDefaults();
   const cur = el.value.trim();
   if (!cur || defaults.has(cur)) {{
-    el.value = map[plat] || APP_STATE?.default_mission || '';
+    el.value = missionFor(plat, s);
   }}
+}}
+
+function applyMissionPreset(key) {{
+  const el = document.getElementById('mission');
+  if (!el) return;
+  el.value = missionFor(activePlatform(), key);
+  updateCliPreview();
+}}
+
+function resetMissionDefault() {{
+  const el = document.getElementById('mission');
+  if (!el) return;
+  const strat = document.getElementById('strategy')?.value || 'breadth';
+  el.value = missionFor(activePlatform(), strat);
+  updateCliPreview();
+  showToast('Đã khôi phục Nhiệm vụ AI mặc định.', 'ok');
 }}
 
 function onPlatformChange() {{
@@ -2244,8 +2411,11 @@ function onPlatformChange() {{
     }}
   }}
   if (APP_STATE && APP_STATE.profiles) renderProfiles(APP_STATE.profiles);
+  syncScopeVisibility();
+  syncDefaultChecklistIfUnmodified();
   syncDefaultMission(plat);
   updateStep1Title();
+  updateScopeSummary();
   updateCliPreview();
 }}
 
@@ -2449,11 +2619,13 @@ function renderChecklists(checklists, preserveSelected = false) {{
   if (preserveSelected) {{
     document.querySelectorAll('.chk-chk:checked').forEach(el => prev.add(el.dataset.filename));
   }}
-  const isWeb = activePlatform() === 'web';
-  const hasWebChk = checklists.some(c => c.name === 'web_responsive');
+  const want = preferredDefaultChecklistName();
+  const hasWant = checklists.some(c => c.name === want);
+  const targetDefault = hasWant ? want : 'default';
   grid.innerHTML = checklists.map(c => {{
-    const defaultPick = (isWeb && hasWebChk) ? (c.name === 'web_responsive') : (c.name === 'default');
+    const defaultPick = (c.name === targetDefault);
     const checked = preserveSelected ? prev.has(c.filename) : defaultPick;
+    const tip = escAttr(c.title || c.filename);
     const tag = c.source === 'custom'
       ? '<span class="chk-tag">tuỳ chỉnh</span>'
       : (c.source === 'overridden' ? '<span class="chk-tag overridden">đã sửa</span>' : '');
@@ -2462,7 +2634,7 @@ function renderChecklists(checklists, preserveSelected = false) {{
       : (c.source === 'overridden'
         ? `<button type="button" class="chk-act del" onclick="deleteChecklist('${{c.filename}}', true)">khôi phục</button>`
         : '');
-    return `<span class="chk-chip">
+    return `<span class="chk-chip" title="${{tip}}">
       <input type="checkbox" class="chk-chk" data-filename="${{c.filename}}" value="${{c.path}}" ${{checked ? 'checked' : ''}} onchange="updateScopeSummary();updateCliPreview()">
       <span>${{c.filename}}</span>${{tag}}
       <button type="button" class="chk-act" onclick="openChecklistEditor('${{c.filename}}')">sửa</button>
@@ -2483,7 +2655,25 @@ async function openChecklistEditor(filename) {{
     titleEl.textContent = 'Thêm checklist mới';
     nameEl.value = '';
     nameEl.readOnly = false;
-    bodyEl.value = '# Checklist kiểm tra giao diện\\n\\n- Kiểm tra tràn chữ, cắt chữ (...), đè chữ.\\n- Kiểm tra nút bấm rõ ràng, không bị thanh điều hướng che.\\n';
+    bodyEl.value = [
+      '# Checklist kiểm tra giao diện — Tuỳ chỉnh',
+      '',
+      'Mô tả ngắn bối cảnh / màn hình áp dụng.',
+      '',
+      '## 1. BẮT CHẶT — Tiêu chí phát hiện lỗi (FAIL)',
+      '- **Lỗi bố cục / tràn chữ** (`overflow` / `truncation`): Mô tả dấu hiệu lỗi cụ thể cần bắt.',
+      '- **Lỗi nghiệp vụ riêng** (`design_rule` / `copy`): Mô tả quy tắc riêng của sản phẩm.',
+      '',
+      '## 2. BỎ QUA — Chống báo lỗi giả',
+      '- **KHÔNG báo lỗi** dữ liệu động hoặc thành phần cố ý rút gọn.',
+      '',
+      '## 3. Phân loại mức độ nghiêm trọng (`severity`)',
+      '- `critical`: Chặn luồng chính hoặc mất nút thao tác.',
+      '- `high`: Sai thông tin quan trọng, đè chữ rõ rệt.',
+      '- `medium`: Lệch căn lề, khoảng cách hoặc nhãn phụ.',
+      '- `low`: Tinh chỉnh thẩm mỹ nhỏ.',
+      ''
+    ].join('\\n');
     hintEl.textContent = 'Lưu tại thư mục custom_checklists/ (dùng được cả trên bản đóng gói).';
     delBtn.classList.add('hidden');
     document.getElementById('chk-modal').classList.remove('hidden');
@@ -2745,15 +2935,39 @@ function updateCliPreview() {{
   else if (p.provider) parts.push('--provider', p.provider);
   if (p.mode === 'run') {{
     parts.push('--strategy', p.strategy, '--max-steps', String(p.max_steps));
+    const curMission = (p.mission || '').trim();
+    const baseMission = missionFor(p.platform, 'breadth').trim();
+    if (curMission && curMission !== baseMission) {{
+      parts.push('--mission', `"${{curMission.replace(/"/g, '\\\\"')}}"`);
+    }}
+    if (p.scenarios) {{
+      p.scenarios.split(/\\r?\\n/).map(s => s.trim()).filter(Boolean).forEach(s => parts.push('--scenario', `"${{s.replace(/"/g, '\\\\"')}}"`));
+    }}
+    if (p.deep_links) {{
+      p.deep_links.split(/\\r?\\n/).map(s => s.trim()).filter(Boolean).forEach(u => parts.push('--deep-link', `"${{u}}"`));
+    }}
+    const curForbid = (p.forbidden_labels || '').split(/[,\\n]/).map(s => s.trim()).filter(Boolean);
+    const defForbid = (APP_STATE?.default_forbidden || []).map(s => String(s).trim()).filter(Boolean);
+    if (curForbid.length && curForbid.join('|') !== defForbid.join('|')) {{
+      curForbid.forEach(lbl => parts.push('--forbid-label', `"${{lbl}}"`));
+    }}
+  }}
+  if ((p.mode === 'run' || p.mode === 'replay') && p.platform !== 'web') {{
+    if (p.platform !== 'ios' && p.keep_awake) parts.push('--keep-awake');
+    if (p.disable_animations) parts.push('--disable-animations');
+    if (p.platform !== 'ios' && p.record_video) parts.push('--record-video');
+    if (p.clear_data_before_run) parts.push('--clear-data');
   }}
   p.checklists.forEach(c => parts.push('--checklist', c));
   if (p.extra_checklist_rules) {{
     p.extra_checklist_rules.split(/\\r?\\n/).map(s => s.trim()).filter(Boolean).forEach(r => parts.push('--extra-rule', `"${{r}}"`));
   }}
-  if (p.ignore_regions) p.ignore_regions.split(/[;\\n]/).map(s => s.trim()).filter(Boolean).forEach(r => parts.push('--ignore-region', `"${{r}}"`));
+  if (p.mode !== 'figma-compare' && p.ignore_regions) p.ignore_regions.split(/[;\\n]/).map(s => s.trim()).filter(Boolean).forEach(r => parts.push('--ignore-region', `"${{r}}"`));
   if (p.ignore_file) parts.push('--ignore-file', `"${{p.ignore_file}}"`);
-  if (p.expect_texts) p.expect_texts.split(',').map(s => s.trim()).filter(Boolean).forEach(t => parts.push('--expect-text', `"${{t}}"`));
-  if (p.forbid_texts) p.forbid_texts.split(',').map(s => s.trim()).filter(Boolean).forEach(t => parts.push('--forbid-text', `"${{t}}"`));
+  if (p.mode === 'run' || p.mode === 'replay') {{
+    if (p.expect_texts) p.expect_texts.split(',').map(s => s.trim()).filter(Boolean).forEach(t => parts.push('--expect-text', `"${{t}}"`));
+    if (p.forbid_texts) p.forbid_texts.split(',').map(s => s.trim()).filter(Boolean).forEach(t => parts.push('--forbid-text', `"${{t}}"`));
+  }}
   if (p.fail_on && p.fail_on !== 'none') parts.push('--fail-on', p.fail_on);
   if (!p.detectors.enabled) parts.push('--no-static-checks');
   document.getElementById('cli-preview').textContent = parts.join(' ');
@@ -2770,7 +2984,10 @@ async function loadPreset(name) {{
     const data = await api('/api/preset?name=' + encodeURIComponent(name));
     if (data.package) document.getElementById('package').value = data.package;
     if (data.activity !== undefined) document.getElementById('activity').value = data.activity;
-    if (data.strategy) document.getElementById('strategy').value = data.strategy;
+    if (data.strategy) {{
+      document.getElementById('strategy').value = data.strategy;
+      onStrategyChange();
+    }}
     if (data.max_steps) document.getElementById('max_steps').value = data.max_steps;
     if (data.mission) document.getElementById('mission').value = data.mission;
     if (data.fail_on) document.getElementById('fail_on').value = data.fail_on;
@@ -2818,7 +3035,6 @@ async function startRun() {{
     LOG_IDX = 0;
     document.getElementById('log-box').textContent = 'Đang khởi chạy phiên kiểm thử...\\n';
     document.getElementById('btn-open-report').classList.add('hidden');
-    document.getElementById('report-preview-card').classList.add('hidden');
     await api('/api/run', {{
       method: 'POST',
       headers: {{ 'Content-Type': 'application/json' }},
@@ -2866,12 +3082,8 @@ async function pollJob() {{
       POLL_TIMER = null;
       if (job.report_url) {{
         const a = document.getElementById('btn-open-report');
-        const a2 = document.getElementById('btn-open-report-2');
         a.href = job.report_url;
         a.classList.remove('hidden');
-        if (a2) a2.href = job.report_url;
-        document.getElementById('report-frame').src = job.report_url;
-        document.getElementById('report-preview-card').classList.remove('hidden');
       }}
       loadHistory();
     }}
@@ -3097,6 +3309,11 @@ class WebUiServer:
                                 "android": default_mission_for_platform("android"),
                                 "ios": default_mission_for_platform("ios"),
                                 "web": default_mission_for_platform("web"),
+                            },
+                            "mission_presets": {
+                                "android": mission_presets_for_platform("android"),
+                                "ios": mission_presets_for_platform("ios"),
+                                "web": mission_presets_for_platform("web"),
                             },
                             "default_forbidden": list(DEFAULT_FORBIDDEN_LABELS),
                             "job": outer.jobs.snapshot(0),
