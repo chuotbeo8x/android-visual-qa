@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-windows:
-    name: Build AndroidVisualQA.exe (Windows x64)
+    name: Build UiVisualQA.exe (Windows x64)
     runs-on: windows-latest
     timeout-minutes: 25
 
@@ -28,44 +28,45 @@ jobs:
       - name: Run unit tests on Windows
         run: python -m unittest discover -s tests -v
 
-      - name: Build AndroidVisualQA.exe
+      - name: Build UiVisualQA.exe
         run: |
-          pyinstaller --noconfirm --clean --onefile --name AndroidVisualQA `
+          pyinstaller --noconfirm --clean --onefile --name UiVisualQA `
             --add-data "checklists;checklists" `
             --add-data "configs;configs" `
             windows_entry.py
 
       - name: Smoke test frozen executable
         run: |
-          .\dist\AndroidVisualQA.exe doctor
-          .\dist\AndroidVisualQA.exe profiles
+          .\dist\UiVisualQA.exe doctor
+          .\dist\UiVisualQA.exe profiles
 
       - name: Package Windows ZIP bundle
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path pkg | Out-Null
-          Copy-Item dist\AndroidVisualQA.exe pkg\
+          Copy-Item dist\UiVisualQA.exe pkg\
           Copy-Item README.md pkg\
           @"
-          Android Visual QA - Huong dan nhanh tren Windows
-          ================================================
-          1. Giai nen thu muc nay ra vi tri bat ky (vi du: D:\AndroidVisualQA).
-          2. Neu may chua co adb, tai Google platform-tools (Windows), giai nen thu muc
-             "platform-tools" (chua adb.exe) dat NGAY CANH AndroidVisualQA.exe.
+          UI Visual QA (Android & Web) - Huong dan nhanh tren Windows
+          ===========================================================
+          1. Giai nen thu muc nay ra vi tri bat ky (vi du: D:\UiVisualQA).
+          2. Neu test Android va may chua co adb, tai Google platform-tools (Windows),
+             giai nen thu muc "platform-tools" (chua adb.exe) dat NGAY CANH UiVisualQA.exe.
           3. Cam dien thoai Android qua USB (bat USB Debugging) va bam Cho phep.
-          4. Nhay dup AndroidVisualQA.exe -> trinh duyet se tu mo Bang dieu khien!
+          4. Nhay dup UiVisualQA.exe -> trinh duyet se tu mo Bang dieu khien (Android & Web)!
           5. Hoac chay CLI:
-             AndroidVisualQA.exe doctor
-             AndroidVisualQA.exe profiles
-             AndroidVisualQA.exe run --apk app.apk --package com.example.app
+             UiVisualQA.exe doctor
+             UiVisualQA.exe profiles
+             UiVisualQA.exe run --apk app.apk --package com.example.app
+             UiVisualQA.exe run --url https://example.com --matrix web-desktop,web-mobile
           "@ | Set-Content -Path pkg\Huong-Dan-Nhanh-Windows.txt -Encoding UTF8
-          Compress-Archive -Path pkg\* -DestinationPath AndroidVisualQA-Windows-x64.zip -Force
+          Compress-Archive -Path pkg\* -DestinationPath UiVisualQA-Windows-x64.zip -Force
 
       - name: Upload Windows executable artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AndroidVisualQA-Windows-x64
-          path: AndroidVisualQA-Windows-x64.zip
+          name: UiVisualQA-Windows-x64
+          path: UiVisualQA-Windows-x64.zip
           retention-days: 30
 
       - name: Attach to GitHub Release (on tag push)
@@ -74,7 +75,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release upload "${{ github.ref_name }}" AndroidVisualQA-Windows-x64.zip --clobber
+          gh release upload "${{ github.ref_name }}" UiVisualQA-Windows-x64.zip --clobber
           if ($LASTEXITCODE -ne 0) {
-            gh release create "${{ github.ref_name }}" AndroidVisualQA-Windows-x64.zip --generate-notes
+            gh release create "${{ github.ref_name }}" UiVisualQA-Windows-x64.zip --generate-notes
           }

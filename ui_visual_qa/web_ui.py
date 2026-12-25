@@ -1,4 +1,4 @@
-"""Built-in loopback Web Control Panel for Android Visual QA (zero extra dependencies)."""
+"""Built-in loopback Web Control Panel for UI Visual QA (Android, iOS & Web; zero extra mandatory dependencies)."""
 
 from __future__ import annotations
 
@@ -841,8 +841,8 @@ def _render_ui_html(csrf_token: str, ui_platform: str = "android") -> str:
         brand_title = "Web Visual QA"
         brand_sub = "Kiểm thử giao diện Website &amp; Responsive (Playwright)"
     elif mode_plat == "all":
-        page_title = "Mobile &amp; Web Visual QA — Bảng điều khiển"
-        brand_title = "Mobile &amp; Web Visual QA"
+        page_title = "UI Visual QA — Bảng điều khiển"
+        brand_title = "UI Visual QA"
         brand_sub = "Kiểm thử giao diện Android, iOS &amp; Web"
     else:
         page_title = "Android &amp; Web Visual QA — Bảng điều khiển"
@@ -1965,7 +1965,7 @@ def _render_ui_html(csrf_token: str, ui_platform: str = "android") -> str:
         <details class="adv" style="margin-top:11px;">
           <summary>Lệnh CLI tương đương</summary>
           <div class="adv-body" style="padding:10px;">
-            <div class="cmd-box" id="cli-preview">python3 -m mobile_visual_qa run</div>
+            <div class="cmd-box" id="cli-preview">python3 -m ui_visual_qa run</div>
             <div style="margin-top:7px;display:flex;justify-content:flex-end;">
               <button type="button" class="btn btn-xs" onclick="copyCli()">Copy lệnh</button>
             </div>
@@ -2171,7 +2171,7 @@ function renderEnv(env) {{
       const bText = browserNames ? `Phát hiện trình duyệt: <strong>${{browserNames}}</strong>.` : 'Dùng Chromium của Playwright.';
       webHint.innerHTML = `<strong>Web (Playwright) sẵn sàng.</strong> ${{bText}} Tự bắt lỗi JS console, HTTP 4xx/5xx, ảnh vỡ và tràn ngang responsive.`;
     }} else {{
-      webHint.innerHTML = `<strong>Chưa cài Playwright.</strong> Chạy <code>pip install "mobile-visual-qa[web]"</code> để bật kiểm thử Web (tự dùng Chrome/Edge sẵn có trên máy).`;
+      webHint.innerHTML = `<strong>Chưa cài Playwright.</strong> Chạy <code>pip install "ui-visual-qa[web]"</code> để bật kiểm thử Web (tự dùng Chrome/Edge sẵn có trên máy).`;
     }}
   }}
   ['gemini', 'claude', 'openai'].forEach(p => {{
@@ -2703,7 +2703,7 @@ async function cancelWebLogin() {{
 
 function updateCliPreview() {{
   const p = gatherPayload();
-  const parts = ['python -m mobile_visual_qa', p.mode];
+  const parts = ['python -m ui_visual_qa', p.mode];
   if (p.mode === 'run' || p.mode === 'replay') {{
     if (p.platform === 'web') {{
       parts.push('--platform', 'web');
@@ -3440,9 +3440,17 @@ def serve_web_ui(
         ui_platform=ui_platform,
     )
     label = (
-        "iOS Visual QA"
+        "UI Visual QA (iOS & Web)"
         if server.ui_platform == "ios"
-        else ("Mobile Visual QA (Android & iOS)" if server.ui_platform == "all" else "Android Visual QA")
+        else (
+            "UI Visual QA (Web)"
+            if server.ui_platform == "web"
+            else (
+                "UI Visual QA (Android, iOS & Web)"
+                if server.ui_platform == "all"
+                else "UI Visual QA (Android & Web)"
+            )
+        )
     )
     print(f"=== {label} — Bảng điều khiển trực quan ===")
     print(f"Mở tại: {server.url}")

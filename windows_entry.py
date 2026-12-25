@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-from mobile_visual_qa.cli import configure_utf8_stdio, main
+from ui_visual_qa.cli import configure_utf8_stdio, main
 
 
 def _attach_local_platform_tools() -> None:
@@ -27,6 +27,6 @@ if __name__ == "__main__":
     configure_utf8_stdio()
     multiprocessing.freeze_support()
     _attach_local_platform_tools()
-    # Double-clicking AndroidVisualQA.exe with no args launches the Visual Control Panel.
+    # Double-clicking UiVisualQA.exe with no args launches the Visual Control Panel.
     argv = sys.argv[1:] if len(sys.argv) > 1 else ["ui"]
     raise SystemExit(main(argv))

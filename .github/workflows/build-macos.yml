@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-macos:
-    name: Build MobileVisualQA (macOS)
+    name: Build UiVisualQA (macOS)
     runs-on: macos-15
     timeout-minutes: 25
 
@@ -28,38 +28,38 @@ jobs:
       - name: Run unit tests on macOS
         run: python3 -m unittest discover -s tests -v
 
-      - name: Build MobileVisualQA macOS binary
+      - name: Build UiVisualQA macOS binary
         run: |
-          pyinstaller --noconfirm --clean --onefile --name MobileVisualQA \
+          pyinstaller --noconfirm --clean --onefile --name UiVisualQA \
             --add-data "checklists:checklists" \
             --add-data "configs:configs" \
             app_entry.py
 
       - name: Smoke test frozen macOS binary
         run: |
-          ./dist/MobileVisualQA doctor
-          ./dist/MobileVisualQA profiles
+          ./dist/UiVisualQA doctor
+          ./dist/UiVisualQA profiles
 
       - name: Package macOS ZIP bundle
         run: |
           mkdir -p pkg
-          cp dist/MobileVisualQA pkg/
-          chmod +x pkg/MobileVisualQA
+          cp dist/UiVisualQA pkg/
+          chmod +x pkg/UiVisualQA
           cp Start-Visual-QA.command pkg/
           chmod +x pkg/Start-Visual-QA.command
           cp README.md pkg/
-          cat <<'EOF' > pkg/Huong-Dan-Nhanh-macOS-iOS.txt
-          Mobile Visual QA (Android & iOS) - Huong dan nhanh tren macOS
-          =============================================================
-          1. Giai nen thu muc nay ra vi tri bat ky (vi du: ~/Applications/MobileVisualQA).
+          cat <<'EOF' > pkg/Huong-Dan-Nhanh-macOS.txt
+          UI Visual QA (iOS & Web) - Huong dan nhanh tren macOS
+          ====================================================
+          1. Giai nen thu muc nay ra vi tri bat ky (vi du: ~/Applications/UiVisualQA).
           2. Lan dau mo tren macOS (neu Gatekeeper chan file chua ky Developer ID):
              Mo Terminal trong thu muc nay va chay:
-               xattr -cr ./MobileVisualQA
-               chmod +x ./MobileVisualQA
+               xattr -cr ./UiVisualQA
+               chmod +x ./UiVisualQA
              Hoac chay truc tiep bang Start-Visual-QA.command (neu may co Python 3).
-          3. Mo Bang dieu khien truc quan:
-             ./MobileVisualQA
-             (hoac: ./MobileVisualQA ui)
+          3. Mo Bang dieu khien truc quan (iOS & Web):
+             ./UiVisualQA
+             (hoac: ./UiVisualQA ui)
 
           4. Test iOS Simulator (khuyen dung - nhanh, khong can tai khoan tra phi):
              - Cai Xcode va mo 1 iOS Simulator.
@@ -76,18 +76,19 @@ jobs:
              - Chuyen tiep cong 8100 (vi du: iproxy 8100 8100 hoac tidevice).
              - Tren Bang dieu khien giu WDA URL = http://127.0.0.1:8100 va bam Chay.
 
-          6. Lenh CLI nhanh cho iOS:
-             ./MobileVisualQA doctor
-             ./MobileVisualQA run --platform ios --bundle-id com.example.app --matrix light,dark,large-font
-             ./MobileVisualQA run --platform ios --app path/to/MyApp.app --bundle-id com.example.app
+          6. Lenh CLI nhanh cho iOS & Web:
+             ./UiVisualQA doctor
+             ./UiVisualQA run --platform ios --bundle-id com.example.app --matrix light,dark,large-font
+             ./UiVisualQA run --platform ios --app path/to/MyApp.app --bundle-id com.example.app
+             ./UiVisualQA run --url https://example.com --matrix web-desktop,web-mobile
           EOF
-          zip -r MobileVisualQA-macOS.zip pkg/
+          zip -r UiVisualQA-macOS.zip pkg/
 
       - name: Upload macOS executable artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MobileVisualQA-macOS
-          path: MobileVisualQA-macOS.zip
+          name: UiVisualQA-macOS
+          path: UiVisualQA-macOS.zip
           retention-days: 30
 
       - name: Attach to GitHub Release (on tag push)
@@ -95,5 +96,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "${{ github.ref_name }}" MobileVisualQA-macOS.zip --clobber || \
-          gh release create "${{ github.ref_name }}" MobileVisualQA-macOS.zip --generate-notes
+          gh release upload "${{ github.ref_name }}" UiVisualQA-macOS.zip --clobber || \
+          gh release create "${{ github.ref_name }}" UiVisualQA-macOS.zip --generate-notes

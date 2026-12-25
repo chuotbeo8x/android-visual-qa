@@ -11,20 +11,20 @@ from pathlib import Path
 
 from PIL import Image
 
-from mobile_visual_qa.adb import parse_logcat_issues
-from mobile_visual_qa.agent import ExplorationAgent
-from mobile_visual_qa.cli import _build_config_from_args, build_parser
-from mobile_visual_qa.config import BUILTIN_PROFILES, RunConfig, VlmConfig
-from mobile_visual_qa.reporter import write_reports
-from mobile_visual_qa.ui_tree import parse_uiautomator_xml
-from mobile_visual_qa.visual_qa import VisualQaAnalyzer
-from mobile_visual_qa.vlm.mock import MockVlmClient
-from mobile_visual_qa.web import (
+from ui_visual_qa.adb import parse_logcat_issues
+from ui_visual_qa.agent import ExplorationAgent
+from ui_visual_qa.cli import _build_config_from_args, build_parser
+from ui_visual_qa.config import BUILTIN_PROFILES, RunConfig, VlmConfig
+from ui_visual_qa.reporter import write_reports
+from ui_visual_qa.ui_tree import parse_uiautomator_xml
+from ui_visual_qa.visual_qa import VisualQaAnalyzer
+from ui_visual_qa.vlm.mock import MockVlmClient
+from ui_visual_qa.web import (
     WebClient,
     convert_dom_elements_to_android_xml,
     normalize_web_url,
 )
-from mobile_visual_qa.web_ui import WebUiServer
+from ui_visual_qa.web_ui import WebUiServer
 
 
 class _FakeMouse:

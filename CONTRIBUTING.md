@@ -1,16 +1,17 @@
 # Hướng dẫn đóng góp (Contributing Guide)
 
-Cảm ơn bạn đã quan tâm và đóng góp cho **mobile-visual-qa** (Mobile Visual QA cho Android & iOS)!
+Cảm ơn bạn đã quan tâm và đóng góp cho **ui-visual-qa** (UI Visual QA cho Android, iOS & Web)!
 
 ## 1. Thiết lập môi trường phát triển
 
-Yêu cầu **Python 3.10+** (tool cố gắng giữ dependency runtime tối thiểu: chỉ `Pillow>=10.0.0`).
+Yêu cầu **Python 3.10+** (dependency runtime bắt buộc tối thiểu: chỉ `Pillow>=10.0.0`; `playwright>=1.44.0` là gói tuỳ chọn `[web]` nếu kiểm thử trình duyệt).
 
 ```bash
-git clone https://github.com/chuotbeo8x/mobile-visual-qa.git
-cd mobile-visual-qa
+git clone https://github.com/chuotbeo8x/ui-visual-qa.git
+cd ui-visual-qa
 python3 -m pip install -r requirements.txt
-python3 -m mobile_visual_qa doctor
+# tuỳ chọn để test Web: python3 -m pip install "ui-visual-qa[web]"
+python3 -m ui_visual_qa doctor
 ```
 
 ## 2. Chạy kiểm thử (Unit Tests)
@@ -25,9 +26,9 @@ python3 -m unittest discover -s tests -v
 
 - **Độc lập ứng dụng**: Không đưa tên app, package, design token hay checklist đặc thù của một dự án riêng vào repo chính.
 - **Tách bạch nền tảng Web UI**:
-  - Chế độ mặc định Windows/Linux là `android` (chỉ hiện `.apk` / `Package name`, từ chối `.ipa`).
-  - Chế độ mặc định macOS là `ios` (chỉ hiện `.ipa` / `Bundle ID`, từ chối `.apk`).
-  - Khi viết unit test khởi tạo `WebUiServer(...)`, hãy truyền tường minh `ui_platform="android"` hoặc `ui_platform="ios"` để test pass trên cả Linux, Windows và macOS.
+  - Chế độ mặc định Windows/Linux là `android` (hiện Android + Web, chỉ nhận `.apk` / `Package name`, từ chối `.ipa`).
+  - Chế độ mặc định macOS là `ios` (hiện iOS + Web, chỉ nhận `.ipa` / `Bundle ID`, từ chối `.apk`).
+  - Khi viết unit test khởi tạo `WebUiServer(...)`, hãy truyền tường minh `ui_platform="android"`, `ui_platform="ios"`, hoặc `ui_platform="web"` để test pass trên mọi hệ điều hành.
 - **Không lưu/in secrets**: Không ghi log, commit, hay lưu `api_key` / `figma_token` ra file cấu hình hoặc báo cáo.
 - **Tối thiểu dependency**: Ưu tiên thư viện chuẩn của Python (`stdlib`) và `Pillow`.
 - **Tương thích Windows `cp1252` & PyInstaller `.exe`**: Mọi dữ liệu người dùng ghi (như `custom_checklists/`) phải nằm dưới `resolve_writable_root()`, không ghi vào `TOOL_ROOT` (`sys._MEIPASS`).
@@ -41,7 +42,7 @@ python3 -m unittest discover -s tests -v
 
 ## 5. Gợi ý các đóng góp hữu ích
 
-- Bổ sung static/pixel detector mới trong `mobile_visual_qa/detectors.py`.
+- Bổ sung static/pixel/WCAG detector mới trong `ui_visual_qa/detectors.py`.
 - Bổ sung checklist dùng chung trong `checklists/`.
-- Cải thiện driver iOS (WDA / Simulator) trong `mobile_visual_qa/ios.py` hoặc Android ADB trong `mobile_visual_qa/adb.py`.
+- Cải thiện driver Android (`ui_visual_qa/adb.py`), iOS WDA (`ui_visual_qa/ios.py`), hoặc Web Playwright (`ui_visual_qa/web.py`).
 - Bổ sung dịch thuật hoặc cải thiện giao diện báo cáo HTML (`reporter.py`) và Web UI (`web_ui.py`).

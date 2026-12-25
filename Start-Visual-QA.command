@@ -14,5 +14,5 @@ if ! python3 -c "import PIL" >/dev/null 2>&1; then
   python3 -m pip install --user -r requirements.txt
 fi
 
-echo "Đang mở Bảng điều khiển Mobile Visual QA (Android & iOS)..."
-python3 -m mobile_visual_qa ui
+echo "Đang mở Bảng điều khiển UI Visual QA (iOS & Web)..."
+python3 -m ui_visual_qa ui

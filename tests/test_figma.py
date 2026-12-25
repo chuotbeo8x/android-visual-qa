@@ -14,8 +14,8 @@ from unittest import mock
 
 from PIL import Image
 
-from mobile_visual_qa.config import RunConfig, VlmConfig
-from mobile_visual_qa.figma import (
+from ui_visual_qa.config import RunConfig, VlmConfig
+from ui_visual_qa.figma import (
     FigmaClient,
     FigmaError,
     build_side_by_side,
@@ -24,10 +24,10 @@ from mobile_visual_qa.figma import (
     format_tokens_for_prompt,
     parse_figma_url,
 )
-from mobile_visual_qa.reporter import write_reports
-from mobile_visual_qa.visual_qa import VisualQaAnalyzer, resolve_figma_pairs
-from mobile_visual_qa.vlm.mock import MockVlmClient
-from mobile_visual_qa.web_ui import WebUiServer
+from ui_visual_qa.reporter import write_reports
+from ui_visual_qa.visual_qa import VisualQaAnalyzer, resolve_figma_pairs
+from ui_visual_qa.vlm.mock import MockVlmClient
+from ui_visual_qa.web_ui import WebUiServer
 
 
 class _FakeUrlResp:

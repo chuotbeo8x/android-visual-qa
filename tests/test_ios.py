@@ -18,21 +18,21 @@ from unittest import mock
 
 from PIL import Image
 
-from mobile_visual_qa.adb import CommandResult
-from mobile_visual_qa.agent import ExplorationAgent
-from mobile_visual_qa.config import RunConfig, VlmConfig
-from mobile_visual_qa.detectors import DetectorConfig, detect_static_ui_issues
-from mobile_visual_qa.ios import (
+from ui_visual_qa.adb import CommandResult
+from ui_visual_qa.agent import ExplorationAgent
+from ui_visual_qa.config import RunConfig, VlmConfig
+from ui_visual_qa.detectors import DetectorConfig, detect_static_ui_issues
+from ui_visual_qa.ios import (
     IosClient,
     convert_wda_xml_to_android_xml,
     detect_bundle_id_from_app,
     list_ios_simulators,
 )
-from mobile_visual_qa.reporter import write_reports
-from mobile_visual_qa.ui_tree import parse_uiautomator_xml
-from mobile_visual_qa.visual_qa import VisualQaAnalyzer
-from mobile_visual_qa.vlm.mock import MockVlmClient
-from mobile_visual_qa.web_ui import WebUiServer
+from ui_visual_qa.reporter import write_reports
+from ui_visual_qa.ui_tree import parse_uiautomator_xml
+from ui_visual_qa.visual_qa import VisualQaAnalyzer
+from ui_visual_qa.vlm.mock import MockVlmClient
+from ui_visual_qa.web_ui import WebUiServer
 
 
 SAMPLE_WDA_XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -310,7 +310,7 @@ class TestIosDriver(unittest.TestCase):
                     self.assertEqual(cur["package"], "com.example.ipaapp")
 
                 # 3. Query installed apps on iOS Simulator
-                from mobile_visual_qa import web_ui as web_ui_mod
+                from ui_visual_qa import web_ui as web_ui_mod
 
                 with mock.patch.object(
                     web_ui_mod.IosClient,

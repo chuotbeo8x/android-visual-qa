@@ -37,7 +37,7 @@ body:
     id: version
     attributes:
       label: Phiên bản / commit / loại cài đặt
-      placeholder: "vd: v0.1.0, AndroidVisualQA.exe, MobileVisualQA-macOS, hoặc chạy từ source"
+      placeholder: "vd: v0.1.0, UiVisualQA.exe, UiVisualQA-macOS, hoặc chạy từ source"
   - type: textarea
     id: steps
     attributes:

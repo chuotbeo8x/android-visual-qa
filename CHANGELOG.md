@@ -8,12 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Web (Playwright) testing support** (`ui_visual_qa/web.py`, optional `[web]` extra): prefers system Chrome/Edge, adds `web-desktop`, `web-desktop-dark`, `web-tablet`, `web-mobile`, `web-mobile-dark` responsive profiles, `checklists/web_responsive.md`, URL scheme validation, and DOM diagnostics (`pageerror`, `console.error`, HTTP 4xx/5xx, broken images, horizontal overflow).
+- **6 Enterprise QA upgrades** across mobile & web:
+  1. **Self-healing semantic replay** (`FlowStep` stores `target_label`, `target_resource_id`, `target_class`, `x_norm`, `y_norm` and resolves targets semantically across viewports).
+  2. **False-positive reduction & baseline diff upgrade**: dynamic `--ignore-region` masking, `--mask-selector` on Web, pure-Pillow 8×8 perceptual **SSIM** with antialiasing suppression (`>= 0.995`), and `.vqa-ignore.json` (`--ignore-file`) known-issue rules.
+  3. **Deterministic WCAG 2.2 AA accessibility & contrast checks**: exact W3C contrast ratio on mobile elements and DOM contrast + structural a11y checks (`lang`, `alt`, accessible names, heading order) on Web.
+  4. **Core Web Vitals & Playwright Trace**: `LCP`, `CLS`, `FCP`, `TTFB`, `js_heap_mb` in `PerfSnapshot`, `[WEB_CLS_SHIFT]` diagnostic, and `--web-trace` → `trace.zip`.
+  5. **Interactive Web Login & Session Saver**: `ui-visual-qa web-login` CLI and Control Panel login/save/cancel buttons (CSRF-protected `/api/web/login-{start,save,cancel}`) exporting `storage_state.json`.
+  6. **Platform-aware AI prompts & smoke assertions**: tailored Android/iOS/Web exploration/QA/Figma prompts, auto-switching default Mission text in the Control Panel, and `--expect-text` / `--forbid-text` checks.
+- **Redesigned Web Control Panel UI**: streamlined 3-step layout, sticky sidebar, collapsible advanced sections, inline SVG icons, toast notifications, and Web profile ordering (`web-desktop` first, `offline` last).
 - Open-source community files: `LICENSE` (MIT), `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `CHANGELOG.md`, GitHub Issue/PR templates, and `dependabot.yml`.
-- Updated `pyproject.toml` open-source metadata (license, authors, keywords, classifiers, URLs).
 - Safe release asset attachment (`--clobber` fallback) in `build-windows.yml` to avoid races with `build-macos.yml` on tag pushes.
 
 ### Changed
-- Renamed repository, Python package, and CLI entrypoint from `android-visual-qa` / `android_visual_qa` to `mobile-visual-qa` / `mobile_visual_qa` to reflect full Android and iOS support.
+- Renamed repository, Python package, CLI entrypoint, and packaged executables to **`ui-visual-qa` / `ui_visual_qa` / `UiVisualQA`** (from `android-visual-qa` / `mobile-visual-qa`) to reflect full Android, iOS, and Web support.
+- Updated `pyproject.toml` metadata, keywords (`web-testing`, `playwright`, `accessibility`, `wcag`, `core-web-vitals`), classifiers, and repository URLs.
 
 ## [0.1.0] - 2026-12-24
 

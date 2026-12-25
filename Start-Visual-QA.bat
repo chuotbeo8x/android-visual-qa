@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title Android Visual QA - Bang dieu khien
+title UI Visual QA - Bang dieu khien
 cd /d "%~dp0"
 
 if exist "%~dp0platform-tools\adb.exe" (
@@ -15,7 +15,7 @@ if %errorlevel%==0 (
     if %errorlevel%==0 (
         set "PY=python"
     ) else (
-        echo [LOI] Khong tim thay Python. Cai Python 3.10+ hoac dung ban AndroidVisualQA.exe.
+        echo [LOI] Khong tim thay Python. Cai Python 3.10+ hoac dung ban UiVisualQA.exe.
         pause
         exit /b 1
     )
@@ -27,6 +27,6 @@ if %errorlevel% neq 0 (
     %PY% -m pip install -r requirements.txt
 )
 
-echo Dang mo bang dieu khien Android Visual QA...
-%PY% -m mobile_visual_qa ui
+echo Dang mo bang dieu khien UI Visual QA...
+%PY% -m ui_visual_qa ui
 pause

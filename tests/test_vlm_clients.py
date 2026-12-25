@@ -10,8 +10,8 @@ import urllib.error
 from pathlib import Path
 from unittest import mock
 
-from mobile_visual_qa.config import VlmConfig
-from mobile_visual_qa.vlm import (
+from ui_visual_qa.config import VlmConfig
+from ui_visual_qa.vlm import (
     ClaudeVlmClient,
     GeminiVlmClient,
     OpenAiVlmClient,

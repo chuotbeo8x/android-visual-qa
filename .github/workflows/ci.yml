@@ -27,4 +27,4 @@ jobs:
         run: python3 -m unittest discover -s tests -v
 
       - name: Run doctor check
-        run: python3 -m mobile_visual_qa doctor
+        run: python3 -m ui_visual_qa doctor

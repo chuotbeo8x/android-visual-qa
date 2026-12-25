@@ -685,7 +685,7 @@ class WebClient:
                 except ImportError as exc:
                     raise WebError(
                         "Chưa cài Playwright. Để test Web, hãy chạy: "
-                        "`pip install \"mobile-visual-qa[web]\"` (hoặc `pip install playwright`)."
+                        "`pip install \"ui-visual-qa[web]\"` (hoặc `pip install playwright`)."
                     ) from exc
                 factory = sync_playwright
             self._pw_cm = factory()
@@ -1169,7 +1169,7 @@ class WebLoginManager:
                 except ImportError as exc:
                     raise WebError(
                         "Chưa cài Playwright. Để đăng nhập Web, hãy chạy: "
-                        "`pip install \"mobile-visual-qa[web]\"`."
+                        "`pip install \"ui-visual-qa[web]\"`."
                     ) from exc
                 factory = sync_playwright
             helper = WebClient(

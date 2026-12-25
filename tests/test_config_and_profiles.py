@@ -7,10 +7,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from mobile_visual_qa.adb import LogcatFinding
-from mobile_visual_qa.cli import _build_config_from_args, build_parser
-from mobile_visual_qa.config import BUILTIN_PROFILES, parse_profile_spec
-from mobile_visual_qa.visual_qa import (
+from ui_visual_qa.adb import LogcatFinding
+from ui_visual_qa.cli import _build_config_from_args, build_parser
+from ui_visual_qa.config import BUILTIN_PROFILES, parse_profile_spec
+from ui_visual_qa.visual_qa import (
     ScreenAuditResult,
     VisualIssue,
     evaluate_quality_gate,
@@ -116,10 +116,10 @@ class TestConfigAndProfiles(unittest.TestCase):
         import contextlib
         import io
 
-        from mobile_visual_qa.cli import _cmd_init_config
-        from mobile_visual_qa.config import RunConfig, VlmConfig
-        from mobile_visual_qa.visual_qa import VisualQaAnalyzer
-        from mobile_visual_qa.vlm.mock import MockVlmClient
+        from ui_visual_qa.cli import _cmd_init_config
+        from ui_visual_qa.config import RunConfig, VlmConfig
+        from ui_visual_qa.visual_qa import VisualQaAnalyzer
+        from ui_visual_qa.vlm.mock import MockVlmClient
 
         with tempfile.TemporaryDirectory() as tmp:
             std_out = Path(tmp) / "std.json"
@@ -158,7 +158,7 @@ class TestConfigAndProfiles(unittest.TestCase):
             ),
             re.IGNORECASE,
         )
-        for folder in ("mobile_visual_qa", "checklists", "configs"):
+        for folder in ("ui_visual_qa", "checklists", "configs"):
             base = root / folder
             for path in base.rglob("*"):
                 if not path.is_file() or "__pycache__" in path.parts:

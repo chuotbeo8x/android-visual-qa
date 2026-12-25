@@ -12,17 +12,17 @@ from typing import Any
 
 from PIL import Image, ImageDraw
 
-from mobile_visual_qa.adb import LogcatFinding, PerfSnapshot, parse_logcat_issues
-from mobile_visual_qa.agent import (
+from ui_visual_qa.adb import LogcatFinding, PerfSnapshot, parse_logcat_issues
+from ui_visual_qa.agent import (
     ExplorationAgent,
     ExplorationResult,
     FlowStep,
     build_explore_system_prompt,
     resolve_self_healing_target,
 )
-from mobile_visual_qa.cli import _build_config_from_args, build_parser
-from mobile_visual_qa.config import RunConfig, VlmConfig, default_mission_for_platform
-from mobile_visual_qa.detectors import (
+from ui_visual_qa.cli import _build_config_from_args, build_parser
+from ui_visual_qa.config import RunConfig, VlmConfig, default_mission_for_platform
+from ui_visual_qa.detectors import (
     DetectorConfig,
     compare_with_baseline,
     compute_perceptual_ssim,
@@ -30,9 +30,9 @@ from mobile_visual_qa.detectors import (
     parse_ignore_regions,
     wcag_contrast_ratio,
 )
-from mobile_visual_qa.reporter import write_reports
-from mobile_visual_qa.ui_tree import UIElement
-from mobile_visual_qa.visual_qa import (
+from ui_visual_qa.reporter import write_reports
+from ui_visual_qa.ui_tree import UIElement
+from ui_visual_qa.visual_qa import (
     ScreenAuditResult,
     VisualIssue,
     VisualQaAnalyzer,
@@ -42,9 +42,9 @@ from mobile_visual_qa.visual_qa import (
     filter_ignored_issues,
     load_ignore_rules,
 )
-from mobile_visual_qa.vlm import MockVlmClient
-from mobile_visual_qa.web import WebClient, WebLoginManager
-from mobile_visual_qa.web_ui import WebUiServer, _build_run_config_from_payload
+from ui_visual_qa.vlm import MockVlmClient
+from ui_visual_qa.web import WebClient, WebLoginManager
+from ui_visual_qa.web_ui import WebUiServer, _build_run_config_from_payload
 
 
 class _FakePage:
@@ -648,7 +648,7 @@ class TestEnterpriseQa(unittest.TestCase):
                 vlm=VlmConfig(provider="mock"),
             )
             analyzer = VisualQaAnalyzer(MockVlmClient(), qa_cfg)
-            from mobile_visual_qa.agent import StepRecord
+            from ui_visual_qa.agent import StepRecord
 
             step = StepRecord(
                 step_index=1,

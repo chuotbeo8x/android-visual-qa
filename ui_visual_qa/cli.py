@@ -1,4 +1,4 @@
-"""CLI entrypoint for mobile-visual-qa (run, replay, audit, compare, profiles, init-config, doctor)."""
+"""CLI entrypoint for ui-visual-qa (run, replay, audit, compare, figma-compare, web-login, profiles, init-config, ui, doctor)."""
 
 from __future__ import annotations
 
@@ -237,7 +237,7 @@ def _add_device_args(parser: argparse.ArgumentParser) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="mobile-visual-qa",
+        prog="ui-visual-qa",
         description="Hệ thống AI tự điều khiển Android/iOS/Web và soi lỗi giao diện (Visual QA).",
     )
     sub = parser.add_subparsers(dest="command", required=True)
@@ -507,7 +507,7 @@ def _build_config_from_args(args: argparse.Namespace) -> RunConfig:
 
 
 def _cmd_doctor() -> int:
-    print("=== Mobile Visual QA — Kiểm tra môi trường ===")
+    print("=== UI Visual QA — Kiểm tra môi trường ===")
     print(f"[OK] Python: {sys.version.split()[0]}")
     try:
         import PIL  # type: ignore[import-not-found]
@@ -581,7 +581,7 @@ def _cmd_doctor() -> int:
     pw_ok = bool(web_env.get("playwright_installed"))
     print(
         f"[{'OK' if pw_ok else 'INFO'}] Playwright: "
-        f"{'đã cài' if pw_ok else 'chưa cài (chạy: pip install \"mobile-visual-qa[web]\")'}"
+        f"{'đã cài' if pw_ok else 'chưa cài (chạy: pip install \"ui-visual-qa[web]\")'}"
     )
     browsers = web_env.get("browsers") or []
     if browsers:

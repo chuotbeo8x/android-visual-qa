@@ -8,13 +8,13 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from mobile_visual_qa.detectors import (
+from ui_visual_qa.detectors import (
     DetectorConfig,
     compare_with_baseline,
     detect_pixel_issues,
     detect_static_ui_issues,
 )
-from mobile_visual_qa.ui_tree import UIElement
+from ui_visual_qa.ui_tree import UIElement
 
 
 class TestDetectors(unittest.TestCase):

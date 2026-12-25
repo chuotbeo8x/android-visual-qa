@@ -3,9 +3,9 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "mobile-visual-qa"
+name = "ui-visual-qa"
 version = "0.1.0"
-description = "AI-powered UI exploration and Visual QA tool for Android (ADB/Emulator), iOS (Simulator/WebDriverAgent), and Web (Playwright) with Vision LLMs and Figma comparison."
+description = "Open-source AI-powered UI exploration and Visual QA tool for Android (ADB/Emulator), iOS (Simulator/WebDriverAgent), and Web (Playwright) with WCAG 2.2 AA checks, Core Web Vitals, self-healing replay, and Figma comparison."
 readme = "README.md"
 license = { file = "LICENSE" }
 authors = [
@@ -13,18 +13,20 @@ authors = [
 ]
 requires-python = ">=3.10"
 keywords = [
-    "android",
-    "ios",
-    "web",
-    "playwright",
     "visual-qa",
     "ui-testing",
+    "android",
+    "ios",
+    "web-testing",
+    "playwright",
     "adb",
     "webdriveragent",
     "vision-llm",
     "figma",
     "flutter",
-    "mobile-testing",
+    "accessibility",
+    "wcag",
+    "core-web-vitals",
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -50,14 +52,14 @@ web = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/chuotbeo8x/mobile-visual-qa"
-Repository = "https://github.com/chuotbeo8x/mobile-visual-qa"
-Issues = "https://github.com/chuotbeo8x/mobile-visual-qa/issues"
-Changelog = "https://github.com/chuotbeo8x/mobile-visual-qa/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/chuotbeo8x/ui-visual-qa"
+Repository = "https://github.com/chuotbeo8x/ui-visual-qa"
+Issues = "https://github.com/chuotbeo8x/ui-visual-qa/issues"
+Changelog = "https://github.com/chuotbeo8x/ui-visual-qa/blob/main/CHANGELOG.md"
 
 [project.scripts]
-mobile-visual-qa = "mobile_visual_qa.cli:main"
+ui-visual-qa = "ui_visual_qa.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["mobile_visual_qa*"]
+include = ["ui_visual_qa*"]
