@@ -85,7 +85,7 @@ jobs:
           zip -r UiVisualQA-macOS.zip pkg/
 
       - name: Upload macOS executable artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: UiVisualQA-macOS
           path: UiVisualQA-macOS.zip
