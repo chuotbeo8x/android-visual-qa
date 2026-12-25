@@ -2197,6 +2197,17 @@ function dropzonePlaceholderHtml(isIos) {{
     : '<span><strong>Thả file .apk</strong> hoặc bấm để chọn</span><small>Tự động đọc Package</small>';
 }}
 
+function syncDefaultMission(plat) {{
+  const el = document.getElementById('mission');
+  if (!el) return;
+  const map = (APP_STATE && APP_STATE.default_missions) || {{}};
+  const defaults = new Set([APP_STATE?.default_mission || '', ...Object.values(map)].map(s => String(s || '').trim()).filter(Boolean));
+  const cur = el.value.trim();
+  if (!cur || defaults.has(cur)) {{
+    el.value = map[plat] || APP_STATE?.default_mission || '';
+  }}
+}}
+
 function onPlatformChange() {{
   const plat = activePlatform();
   const isIos = plat === 'ios';
@@ -2233,6 +2244,7 @@ function onPlatformChange() {{
     }}
   }}
   if (APP_STATE && APP_STATE.profiles) renderProfiles(APP_STATE.profiles);
+  syncDefaultMission(plat);
   updateStep1Title();
   updateCliPreview();
 }}
@@ -3078,7 +3090,14 @@ class WebUiServer:
                             "presets": _list_presets(),
                             "strategies": list(STRATEGY_CHOICES),
                             "fail_on_choices": list(FAIL_ON_CHOICES),
-                            "default_mission": DEFAULT_MISSION,
+                            "default_mission": default_mission_for_platform(
+                                outer.ui_platform if outer.ui_platform in ("android", "ios", "web") else "android"
+                            ),
+                            "default_missions": {
+                                "android": default_mission_for_platform("android"),
+                                "ios": default_mission_for_platform("ios"),
+                                "web": default_mission_for_platform("web"),
+                            },
                             "default_forbidden": list(DEFAULT_FORBIDDEN_LABELS),
                             "job": outer.jobs.snapshot(0),
                         }

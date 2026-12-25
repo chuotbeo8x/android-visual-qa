@@ -557,6 +557,15 @@ class TestEnterpriseQa(unittest.TestCase):
             server.web_login = mgr
             url = server.start_in_background()
             try:
+                # /api/state should expose platform-specific default_missions
+                with urllib.request.urlopen(f"{url}/api/state", timeout=5) as resp:
+                    state = json.loads(resp.read().decode("utf-8"))
+                dm = state.get("default_missions") or {}
+                self.assertEqual(set(dm.keys()), {"android", "ios", "web"})
+                self.assertIn("website", dm["web"].lower())
+                self.assertIn("iOS", dm["ios"])
+                self.assertNotEqual(dm["android"], dm["web"])
+
                 # CSRF check must block unauthenticated POST.
                 req_no_csrf = urllib.request.Request(
                     f"{url}/api/web/login-start",
