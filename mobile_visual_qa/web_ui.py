@@ -766,43 +766,53 @@ def _render_ui_html(csrf_token: str, ui_platform: str = "android") -> str:
     is_ios_init = default_plat == "ios"
     if mode_plat == "ios":
         page_title = "iOS Visual QA — Bảng điều khiển"
+        brand_title = "iOS Visual QA"
+        brand_sub = "Kiểm thử giao diện iPhone &amp; Simulator"
     elif mode_plat == "all":
         page_title = "Mobile Visual QA (Android &amp; iOS) — Bảng điều khiển"
+        brand_title = "Mobile Visual QA"
+        brand_sub = "Kiểm thử giao diện Android &amp; iOS"
     else:
         page_title = "Android Visual QA — Bảng điều khiển"
+        brand_title = "Android Visual QA"
+        brand_sub = "Kiểm thử giao diện điện thoại &amp; Emulator"
 
     plat_picker_cls = "" if mode_plat == "all" else " hidden"
     ios_only_cls = "" if is_ios_init else " hidden"
     android_only_cls = " hidden" if is_ios_init else ""
     dev_card_title = (
-        "1. Thiết bị iOS (iPhone / Simulator — WDA)"
+        "Thiết bị iOS &amp; Ứng dụng"
         if is_ios_init
-        else "1. Thiết bị Android (tự nhận qua ADB)"
+        else "Thiết bị Android &amp; Ứng dụng"
     )
     serial_label = "UDID iOS (nếu nhiều máy)" if is_ios_init else "Serial ADB (nếu nhiều máy)"
+    dev_adv_hint = "(UDID thủ công)" if is_ios_init else "(Serial thủ công / Emulator)"
     drop_html = (
-        "Kéo thả file <strong>.ipa</strong> vào đây hoặc bấm để chọn (bỏ qua nếu app đã cài sẵn)"
+        "<span><strong>Thả file .ipa</strong> hoặc bấm để chọn</span>"
         if is_ios_init
-        else "Kéo thả file <strong>.apk</strong> vào đây hoặc bấm để chọn (bỏ qua nếu app đã cài sẵn)"
+        else "<span><strong>Thả file .apk</strong> hoặc bấm để chọn</span>"
     )
+    drop_sub = "Tự động đọc Bundle ID" if is_ios_init else "Tự động đọc Package"
+    file_panel_title = "Cài từ file .ipa" if is_ios_init else "Cài từ file .apk"
     file_accept = ".ipa" if is_ios_init else ".apk"
     app_path_label = (
-        "Đường dẫn file .ipa / .app (để trống nếu dùng app đã cài sẵn)"
+        "Hoặc đường dẫn file .ipa / .app"
         if is_ios_init
-        else "Đường dẫn file .apk (để trống nếu dùng app đã cài sẵn)"
+        else "Hoặc đường dẫn file .apk"
     )
-    clear_app_label = "Xoá file app" if is_ios_init else "Xoá APK"
+    clear_app_label = "Xoá"
     app_path_ph = "path/to/MyApp.ipa hoặc MyApp.app" if is_ios_init else "path/to/app.apk"
     pkg_filter_ph = (
         "Gõ để lọc nhanh Bundle ID..."
         if is_ios_init
-        else "Gõ để lọc nhanh package (vd: shopee, bank, vn...)"
+        else "Gõ để lọc nhanh package (vd: shopee, bank...)"
     )
     pkg_label = "Bundle ID" if is_ios_init else "Package name"
     crop_top_init = "0.058" if is_ios_init else "0.045"
     crop_bot_init = "0.030" if is_ios_init else "0.035"
     sel_android = "" if is_ios_init else " selected"
     sel_ios = " selected" if is_ios_init else ""
+    plat_wda_row_cls = "" if (mode_plat == "all" or is_ios_init) else " hidden"
 
     return f"""<!DOCTYPE html>
 <html lang="vi">
@@ -810,331 +820,1042 @@ def _render_ui_html(csrf_token: str, ui_platform: str = "android") -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{page_title}</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Crect x='10' y='5' width='12' height='22' rx='2.5' fill='none' stroke='%23fff' stroke-width='2.2'/%3E%3Cpath d='M13.5 15.5l1.8 1.8 3.4-3.6' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
   :root {{
-    --bg: #f1f5f9;
+    --bg: #f3f5f8;
     --surface: #ffffff;
-    --border: #dbe2ea;
+    --surface-subtle: #f8fafc;
+    --border: #e2e8f0;
+    --border-strong: #cbd5e1;
     --text: #0f172a;
-    --muted: #475569;
+    --text-secondary: #334155;
+    --muted: #64748b;
     --primary: #2563eb;
-    --primary-dark: #1d4ed8;
+    --primary-hover: #1d4ed8;
+    --primary-soft: #eff6ff;
+    --primary-border: #bfdbfe;
     --danger: #dc2626;
+    --danger-hover: #b91c1c;
+    --danger-soft: #fef2f2;
     --ok: #059669;
+    --ok-soft: #ecfdf5;
+    --ok-border: #a7f3d0;
     --warn: #d97706;
-    --radius: 12px;
+    --warn-soft: #fffbeb;
+    --warn-border: #fde68a;
+    --radius: 14px;
+    --radius-sm: 9px;
+    --shadow: 0 1px 2px rgba(15,23,42,.04), 0 4px 12px rgba(15,23,42,.03);
+    --shadow-lg: 0 10px 30px rgba(15,23,42,.12);
+    --focus-ring: 0 0 0 3px rgba(37,99,235,.15);
   }}
   * {{ box-sizing: border-box; }}
-  body {{ margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.45; }}
-  .topbar {{ background: #0f172a; color: #f8fafc; padding: 14px 22px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }}
-  .topbar h1 {{ margin: 0; font-size: 18px; display: flex; align-items: center; gap: 8px; }}
-  .env-pills {{ display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; }}
-  .pill {{ padding: 3px 10px; border-radius: 999px; background: #1e293b; color: #cbd5e1; }}
-  .pill.ok {{ background: #064e3b; color: #a7f3d0; }}
-  .pill.warn {{ background: #78350f; color: #fde68a; }}
-  .layout {{ max-width: 1320px; margin: 18px auto; padding: 0 16px 40px; display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(360px, 0.9fr); gap: 16px; align-items: start; }}
-  @media (max-width: 980px) {{ .layout {{ grid-template-columns: 1fr; }} }}
-  .card {{ background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; margin-bottom: 14px; }}
-  .card h2 {{ margin: 0 0 12px; font-size: 15px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }}
-  .tabs {{ display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }}
-  .tab {{ border: 1px solid var(--border); background: var(--surface); padding: 8px 14px; border-radius: 10px; font-weight: 600; font-size: 13px; cursor: pointer; color: var(--muted); }}
-  .tab.active {{ background: var(--primary); color: #fff; border-color: var(--primary); }}
-  .grid-2 {{ display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }}
-  .grid-3 {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }}
-  @media (max-width: 640px) {{ .grid-2, .grid-3 {{ grid-template-columns: 1fr; }} }}
-  label {{ display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }}
-  input[type=text], input[type=password], input[type=number], select, textarea {{
-    width: 100%; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 13px; background: #fff; color: var(--text); font-family: inherit;
+  html {{ scroll-behavior: smooth; }}
+  body {{
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 13.5px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
   }}
-  textarea {{ min-height: 70px; resize: vertical; }}
-  .field {{ margin-bottom: 10px; }}
-  .device-list {{ display: grid; gap: 8px; margin-bottom: 10px; }}
-  .device-card {{ border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: flex; align-items: center; gap: 10px; cursor: pointer; background: #f8fafc; }}
-  .device-card.selected {{ border-color: var(--primary); background: #eff6ff; }}
-  .dropzone {{ border: 2px dashed #94a3b8; border-radius: 10px; padding: 14px; text-align: center; cursor: pointer; background: #f8fafc; color: var(--muted); font-size: 13px; margin-bottom: 10px; }}
-  .dropzone.drag {{ border-color: var(--primary); background: #eff6ff; color: var(--primary); }}
-  .chip-grid {{ display: flex; flex-wrap: wrap; gap: 8px; }}
-  .chk-chip {{ display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; cursor: pointer; font-size: 12px; background: #f8fafc; user-select: none; }}
-  .chk-chip input {{ margin: 0; }}
-  .chk-chip small {{ color: var(--muted); }}
-  .chk-tag {{ font-size: 10px; padding: 1px 6px; border-radius: 999px; background: #dbeafe; color: #1e40af; font-weight: 600; }}
+
+  /* Topbar */
+  .topbar {{
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: rgba(255,255,255,0.92);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 24px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }}
+  .brand {{ display: flex; align-items: center; gap: 11px; min-width: 0; }}
+  .brand-logo {{
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    box-shadow: 0 2px 8px rgba(37,99,235,.28);
+  }}
+  .brand h1 {{ margin: 0; font-size: 15.5px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; }}
+  .brand-sub {{ font-size: 11.5px; color: var(--muted); line-height: 1.2; margin-top: 1px; }}
+  .env-pills {{ display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }}
+  .pill {{
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    background: var(--surface-subtle);
+    color: var(--text-secondary);
+    border: 1px solid var(--border);
+    white-space: nowrap;
+  }}
+  .pill::before {{
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #94a3b8;
+  }}
+  .pill.ok {{ background: var(--ok-soft); color: #065f46; border-color: var(--ok-border); }}
+  .pill.ok::before {{ background: var(--ok); }}
+  .pill.warn {{ background: var(--warn-soft); color: #92400e; border-color: var(--warn-border); }}
+  .pill.warn::before {{ background: var(--warn); }}
+
+  /* Main Container */
+  .container {{ max-width: 1280px; margin: 0 auto; padding: 18px 20px 44px; }}
+  .layout {{
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 368px;
+    gap: 18px;
+    align-items: start;
+  }}
+  @media (max-width: 1024px) {{
+    .layout {{ grid-template-columns: 1fr; }}
+    .sidebar {{ position: static !important; }}
+  }}
+  .sidebar {{ position: sticky; top: 72px; display: flex; flex-direction: column; gap: 14px; }}
+
+  /* Mode Switcher */
+  .mode-bar {{ margin-bottom: 16px; }}
+  .tabs {{
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px;
+    background: #e9edf3;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+  }}
+  .tab {{
+    border: 1px solid transparent;
+    background: transparent;
+    padding: 7px 13px;
+    border-radius: 9px;
+    font-weight: 600;
+    font-size: 12.5px;
+    cursor: pointer;
+    color: var(--text-secondary);
+    transition: all .15s ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }}
+  .tab:hover {{ color: var(--text); background: rgba(255,255,255,.55); }}
+  .tab.active {{
+    background: var(--surface);
+    color: var(--primary);
+    border-color: rgba(15,23,42,.06);
+    box-shadow: 0 1px 3px rgba(15,23,42,.08);
+  }}
+  .mode-desc {{
+    margin-top: 8px;
+    padding: 8px 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--primary);
+    border-radius: 0 9px 9px 0;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }}
+
+  /* Step Cards */
+  .card {{
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px 20px;
+    margin-bottom: 14px;
+    box-shadow: var(--shadow);
+  }}
+  .sidebar .card {{ margin-bottom: 0; padding: 16px 18px; }}
+  .card-head {{
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 14px;
+  }}
+  .card-title {{
+    margin: 0;
+    font-size: 14.5px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    letter-spacing: -0.01em;
+  }}
+  .step-num {{
+    width: 24px;
+    height: 24px;
+    border-radius: 8px;
+    background: var(--primary-soft);
+    color: var(--primary);
+    border: 1px solid var(--primary-border);
+    font-size: 12px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }}
+  .card-meta {{ font-size: 11.5px; color: var(--muted); font-weight: 500; }}
+  .section-divider {{
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 16px 0;
+  }}
+  .sub-label {{
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-secondary);
+    margin: 0 0 8px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }}
+
+  /* Grids & Fields */
+  .grid-2 {{ display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }}
+  .grid-2:has(> .hidden) {{ grid-template-columns: 1fr; }}
+  .grid-3 {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }}
+  @media (max-width: 680px) {{ .grid-2, .grid-3 {{ grid-template-columns: 1fr; }} }}
+  .field {{ margin-bottom: 11px; }}
+  .field:last-child {{ margin-bottom: 0; }}
+  label {{
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-bottom: 5px;
+  }}
+  .hint-inline {{ font-weight: 500; color: var(--muted); font-size: 11.5px; }}
+  .env-badge {{ color: var(--ok); font-weight: 700; font-size: 11.5px; }}
+  input[type=text], input[type=password], input[type=number], select, textarea {{
+    width: 100%;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    padding: 8px 11px;
+    font-size: 13px;
+    background: #fff;
+    color: var(--text);
+    font-family: inherit;
+    transition: border-color .15s, box-shadow .15s;
+  }}
+  input:focus, select:focus, textarea:focus {{
+    outline: none;
+    border-color: var(--primary);
+    box-shadow: var(--focus-ring);
+  }}
+  input::placeholder, textarea::placeholder {{ color: #94a3b8; }}
+  textarea {{ min-height: 68px; resize: vertical; line-height: 1.45; }}
+  .input-with-btn {{ display: flex; gap: 6px; align-items: center; }}
+  .input-with-btn input {{ flex: 1; min-width: 0; }}
+
+  /* Source Dual Panel */
+  .source-grid {{ display: grid; grid-template-columns: 1.15fr 1fr; gap: 12px; margin-bottom: 12px; }}
+  @media (max-width: 720px) {{ .source-grid {{ grid-template-columns: 1fr; }} }}
+  .source-box {{
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }}
+  .source-box-title {{
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }}
+  .source-tip {{
+    margin-top: auto;
+    font-size: 11.5px;
+    color: var(--muted);
+    line-height: 1.4;
+    padding-top: 4px;
+  }}
+
+  /* Device Cards */
+  .device-list {{ display: grid; gap: 8px; }}
+  .device-card {{
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    cursor: pointer;
+    background: var(--surface-subtle);
+    transition: border-color .15s, background .15s;
+  }}
+  .device-card:hover {{ border-color: var(--border-strong); background: #fff; }}
+  .device-card.selected {{ border-color: var(--primary); background: var(--primary-soft); }}
+  .device-card input[type=radio] {{ accent-color: var(--primary); margin: 0; width: 15px; height: 15px; flex-shrink: 0; }}
+  .device-empty {{
+    border: 1px dashed var(--border-strong);
+    border-radius: 10px;
+    padding: 12px 14px;
+    background: var(--surface-subtle);
+    color: var(--muted);
+    font-size: 12.5px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }}
+
+  /* Dropzone */
+  .dropzone {{
+    border: 1.5px dashed #94a3b8;
+    border-radius: 9px;
+    padding: 12px 10px;
+    text-align: center;
+    cursor: pointer;
+    background: #fff;
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    transition: all .15s ease;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 68px;
+  }}
+  .dropzone:hover, .dropzone.drag {{
+    border-color: var(--primary);
+    background: var(--primary-soft);
+    color: var(--primary);
+  }}
+  .dropzone small {{ color: var(--muted); font-size: 11px; }}
+
+  /* Info Banner */
+  .info-banner {{
+    font-size: 12px;
+    color: #1e40af;
+    background: var(--primary-soft);
+    border: 1px solid var(--primary-border);
+    border-radius: 9px;
+    padding: 8px 11px;
+    margin-bottom: 10px;
+  }}
+
+  /* Chips */
+  .chip-grid {{ display: flex; flex-wrap: wrap; gap: 7px; }}
+  .chk-chip {{
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 6px 10px;
+    cursor: pointer;
+    font-size: 12.5px;
+    background: var(--surface-subtle);
+    user-select: none;
+    transition: all .14s ease;
+    color: var(--text-secondary);
+  }}
+  .chk-chip:hover {{ border-color: var(--border-strong); background: #fff; }}
+  .chk-chip:has(input:checked) {{
+    background: var(--primary-soft);
+    border-color: var(--primary-border);
+    color: #1e3a8a;
+  }}
+  .chk-chip input {{ margin: 0; accent-color: var(--primary); }}
+  .chk-tag {{
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: #dbeafe;
+    color: #1e40af;
+    font-weight: 700;
+  }}
   .chk-tag.overridden {{ background: #fef3c7; color: #92400e; }}
-  .chk-act {{ font-size: 11px; color: var(--primary); text-decoration: none; cursor: pointer; background: none; border: none; padding: 0; font-weight: 600; }}
+  .chk-tag.pass {{ background: var(--ok-soft); color: #065f46; border: 1px solid var(--ok-border); }}
+  .chk-tag.fail {{ background: var(--danger-soft); color: #991b1b; border: 1px solid #fecaca; }}
+  .chk-act {{
+    font-size: 11px;
+    color: var(--primary);
+    cursor: pointer;
+    background: none;
+    border: none;
+    padding: 1px 3px;
+    border-radius: 4px;
+    font-weight: 600;
+  }}
+  .chk-act:hover {{ background: rgba(37,99,235,.1); }}
   .chk-act.del {{ color: var(--danger); }}
-  .modal-editor-textarea {{ min-height: 300px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; line-height: 1.5; }}
-  .btn {{ border: 1px solid var(--border); background: #fff; color: var(--text); padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }}
-  .btn:hover {{ background: #f8fafc; }}
-  .btn-sm {{ padding: 4px 10px; font-size: 12px; }}
-  .btn-primary {{ background: var(--primary); border-color: var(--primary); color: #fff; }}
-  .btn-primary:hover {{ background: var(--primary-dark); }}
+  .chk-act.del:hover {{ background: rgba(220,38,38,.08); }}
+
+  /* Collapsible Advanced Sections */
+  details.adv {{
+    margin-top: 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface-subtle);
+    overflow: hidden;
+  }}
+  details.adv > summary {{
+    list-style: none;
+    cursor: pointer;
+    padding: 9px 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    user-select: none;
+    transition: background .15s;
+  }}
+  details.adv > summary::-webkit-details-marker {{ display: none; }}
+  details.adv > summary:hover {{ background: #f1f5f9; color: var(--text); }}
+  details.adv > summary::after {{
+    content: "";
+    margin-left: auto;
+    width: 7px;
+    height: 7px;
+    border-right: 1.8px solid var(--muted);
+    border-bottom: 1.8px solid var(--muted);
+    transform: rotate(45deg);
+    transition: transform .18s ease;
+    margin-right: 4px;
+    flex-shrink: 0;
+  }}
+  details.adv[open] > summary {{ border-bottom: 1px solid var(--border); color: var(--text); }}
+  details.adv[open] > summary::after {{ transform: rotate(-135deg); margin-top: 3px; }}
+  .adv-body {{ padding: 13px 13px 12px; background: #fff; }}
+  .adv-group-title {{
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    margin: 12px 0 8px;
+  }}
+  .adv-group-title:first-child {{ margin-top: 0; }}
+
+  /* Buttons */
+  .btn {{
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: 1px solid var(--border-strong);
+    background: #fff;
+    color: var(--text-secondary);
+    padding: 7px 12px;
+    border-radius: var(--radius-sm);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+    transition: all .14s ease;
+    white-space: nowrap;
+  }}
+  .btn:hover {{ background: var(--surface-subtle); color: var(--text); border-color: #94a3b8; }}
+  .btn:disabled {{ opacity: 0.55; cursor: not-allowed; }}
+  .btn-sm {{ padding: 5px 10px; font-size: 12px; border-radius: 7px; }}
+  .btn-xs {{ padding: 3px 8px; font-size: 11.5px; border-radius: 6px; }}
+  .btn-primary {{
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #fff;
+    box-shadow: 0 1px 2px rgba(37,99,235,.2);
+  }}
+  .btn-primary:hover {{ background: var(--primary-hover); border-color: var(--primary-hover); color: #fff; }}
+  .btn-lg {{ width: 100%; padding: 11px 16px; font-size: 14px; font-weight: 700; border-radius: 10px; }}
   .btn-danger {{ background: var(--danger); border-color: var(--danger); color: #fff; }}
-  .btn-row {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
-  .log-box {{ background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 12px; height: 240px; overflow-y: auto; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; white-space: pre-wrap; }}
-  .cmd-box {{ background: #f1f5f9; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-all; margin-bottom: 8px; }}
-  .status-badge {{ padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; color: #fff; background: #64748b; }}
-  .st-running {{ background: var(--primary); }}
-  .st-completed {{ background: var(--ok); }}
-  .st-gate_failed, .st-failed {{ background: var(--danger); }}
-  .st-stopped {{ background: var(--warn); }}
+  .btn-danger:hover {{ background: var(--danger-hover); border-color: var(--danger-hover); color: #fff; }}
+  .btn-ghost {{ border-color: transparent; background: transparent; color: var(--muted); }}
+  .btn-ghost:hover {{ background: var(--surface-subtle); color: var(--text); border-color: transparent; }}
+  .btn-row {{ display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }}
+
+  /* Status Badge */
+  .status-badge {{
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: var(--text-secondary);
+    background: #e2e8f0;
+  }}
+  .status-badge::before {{ content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }}
+  .st-idle {{ background: #f1f5f9; color: #475569; }}
+  .st-running {{ background: var(--primary-soft); color: var(--primary); border: 1px solid var(--primary-border); }}
+  .st-running::before {{ animation: pulseDot 1.1s ease-in-out infinite; }}
+  .st-completed {{ background: var(--ok-soft); color: #065f46; border: 1px solid var(--ok-border); }}
+  .st-gate_failed, .st-failed {{ background: var(--danger-soft); color: #991b1b; border: 1px solid #fecaca; }}
+  .st-stopped {{ background: var(--warn-soft); color: #92400e; border: 1px solid var(--warn-border); }}
+  @keyframes pulseDot {{ 0%, 100% {{ opacity: 1; transform: scale(1); }} 50% {{ opacity: .4; transform: scale(.8); }} }}
+
+  /* Preset Strip */
+  .preset-bar {{
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 9px 0;
+    margin-top: 10px;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 12px;
+  }}
+  .preset-label {{ font-size: 11.5px; font-weight: 600; color: var(--muted); white-space: nowrap; }}
+
+  /* Console & CLI */
+  .console-head {{
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+  }}
+  .log-box {{
+    background: #0f172a;
+    color: #e2e8f0;
+    border: 1px solid #1e293b;
+    border-radius: 10px;
+    padding: 11px 12px;
+    height: 220px;
+    overflow-y: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }}
+  .cmd-box {{
+    background: #0f172a;
+    color: #bae6fd;
+    border-radius: 8px;
+    padding: 9px 10px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    word-break: break-all;
+    line-height: 1.45;
+  }}
+
+  /* History */
+  .history-list {{ max-height: 260px; overflow-y: auto; }}
+  .history-item {{
+    border-bottom: 1px solid var(--border);
+    padding: 9px 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+  }}
+  .history-item:first-child {{ padding-top: 2px; }}
+  .history-item:last-child {{ border-bottom: none; padding-bottom: 2px; }}
+  .history-info {{ min-width: 0; flex: 1; }}
+  .history-title {{ font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+  .history-meta {{ color: var(--muted); font-size: 11.5px; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 2px; font-variant-numeric: tabular-nums; }}
+
+  /* Full-width Report Preview */
+  .report-preview-wrap {{ margin-top: 16px; }}
+  iframe#report-frame {{ width: 100%; height: 560px; border: 1px solid var(--border); border-radius: 10px; background: #fff; }}
+
+  /* Modal */
+  .modal {{
+    position: fixed;
+    inset: 0;
+    background: rgba(15,23,42,.55);
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    z-index: 100;
+  }}
+  .modal-box {{
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    max-width: 720px;
+    width: 100%;
+    max-height: 85vh;
+    overflow: auto;
+    padding: 20px;
+    box-shadow: var(--shadow-lg);
+  }}
+  .modal-editor-textarea {{
+    min-height: 290px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.5;
+  }}
+
+  /* Toast */
+  .toast {{
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    z-index: 120;
+    background: #0f172a;
+    color: #f8fafc;
+    padding: 10px 14px;
+    border-radius: 10px;
+    font-size: 12.5px;
+    font-weight: 500;
+    box-shadow: var(--shadow-lg);
+    max-width: 360px;
+    border: 1px solid #334155;
+    animation: fadeUp .18s ease;
+  }}
+  .toast.error {{ background: #991b1b; border-color: #ef4444; }}
+  .toast.ok {{ background: #065f46; border-color: #10b981; }}
+  @keyframes fadeUp {{ from {{ opacity: 0; transform: translateY(8px); }} to {{ opacity: 1; transform: translateY(0); }} }}
+
   .hidden {{ display: none !important; }}
-  .history-item {{ border-bottom: 1px solid var(--border); padding: 8px 0; display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; }}
-  .history-item:last-child {{ border-bottom: none; }}
-  iframe#report-frame {{ width: 100%; height: 460px; border: 1px solid var(--border); border-radius: 10px; background: #fff; }}
-  .modal {{ position: fixed; inset: 0; background: rgba(15,23,42,0.65); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 100; }}
-  .modal-box {{ background: #fff; border-radius: 12px; max-width: 760px; width: 100%; max-height: 82vh; overflow: auto; padding: 18px; }}
-  .modal-box pre {{ white-space: pre-wrap; font-size: 12px; background: #f8fafc; padding: 12px; border-radius: 8px; }}
+  .sr-only {{ position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); border: 0; }}
+  code {{ background: rgba(15,23,42,.06); padding: 1px 5px; border-radius: 4px; font-size: 0.92em; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }}
 </style>
 </head>
 <body>
-<div class="topbar">
-  <h1>{page_title}</h1>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-logo" aria-hidden="true">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="2" width="12" height="20" rx="3"></rect>
+        <path d="M12 18h.01"></path>
+        <path d="m9.5 10 1.8 1.8L15 8"></path>
+      </svg>
+    </div>
+    <div>
+      <h1>{brand_title}</h1>
+      <div class="brand-sub">{brand_sub}</div>
+    </div>
+  </div>
   <div class="env-pills" id="env-pills"><span class="pill">Đang kiểm tra môi trường...</span></div>
-</div>
+</header>
 
-<div class="layout">
-  <div>
-    <div class="tabs" id="mode-tabs">
-      <button class="tab active" data-mode="run">Khám phá AI (run)</button>
-      <button class="tab" data-mode="replay">Chạy lại Flow (replay)</button>
-      <button class="tab" data-mode="audit">Soi ảnh PNG (audit)</button>
-      <button class="tab" data-mode="compare">So sánh 2 bản (compare)</button>
-      <button class="tab" data-mode="figma-compare">So sánh Figma</button>
+<main class="container">
+  <div class="mode-bar">
+    <div class="tabs" id="mode-tabs" role="tablist" aria-label="Chế độ kiểm thử">
+      <button type="button" class="tab active" data-mode="run" role="tab">Khám phá AI</button>
+      <button type="button" class="tab" data-mode="replay" role="tab">Chạy lại Flow</button>
+      <button type="button" class="tab" data-mode="audit" role="tab">Soi ảnh PNG</button>
+      <button type="button" class="tab" data-mode="compare" role="tab">So sánh 2 bản</button>
+      <button type="button" class="tab" data-mode="figma-compare" role="tab">So sánh Figma</button>
     </div>
-
-    <div class="card" id="device-card">
-      <h2>
-        <span id="device-card-title">{dev_card_title}</span>
-        <button class="btn btn-sm" onclick="refreshDevices()">↻ Quét lại thiết bị</button>
-      </h2>
-      <div class="grid-2" style="margin-bottom:8px;">
-        <div class="field{plat_picker_cls}" id="platform-picker-wrap" style="margin-bottom:0;">
-          <label>Nền tảng</label>
-          <select id="platform" onchange="onPlatformChange()">
-            <option value="android"{sel_android}>Android (Điện thoại USB / Emulator — ADB)</option>
-            <option value="ios"{sel_ios}>iOS (iPhone thật / Simulator — WebDriverAgent)</option>
-          </select>
-        </div>
-        <div class="field{ios_only_cls}" id="wda-url-wrap" style="margin-bottom:0;">
-          <label>WebDriverAgent URL (mặc định máy Mac: http://127.0.0.1:8100)</label>
-          <input type="text" id="wda_url" value="http://127.0.0.1:8100" placeholder="http://127.0.0.1:8100">
-        </div>
-      </div>
-      <div id="ios-hint" class="{ios_only_cls.strip()}" style="font-size:12px;color:#1e40af;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:8px 10px;margin-bottom:10px;">
-        <strong>Lưu ý iOS:</strong> Cần máy Mac có Xcode &amp; <strong>WebDriverAgent (WDA)</strong> đang chạy trên iPhone / iOS Simulator (cổng <code>8100</code>).
-      </div>
-      <div class="device-list" id="device-list"><div style="color:var(--muted);font-size:13px;">Chưa quét thiết bị...</div></div>
-      <div class="grid-2">
-        <div class="field"><label id="serial-label">{serial_label}</label><input type="text" id="serial" placeholder="Tự chọn máy đầu tiên"></div>
-        <div class="field{android_only_cls}" id="avd-wrap"><label>AVD Emulator (nếu không cắm máy thật)</label><input type="text" id="avd" placeholder="Để trống nếu dùng điện thoại USB"></div>
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>2. Nguồn ứng dụng / ảnh kiểm tra</h2>
-      <div id="apk-section">
-        <div class="dropzone" id="apk-drop">
-          {drop_html}
-          <input type="file" id="apk-file" accept="{file_accept}" style="display:none">
-        </div>
-        <div class="field">
-          <label style="display:flex;justify-content:space-between;align-items:center;">
-            <span id="app-path-label">{app_path_label}</span>
-            <button type="button" class="chk-act" id="btn-clear-app" onclick="clearApkPath()">{clear_app_label}</button>
-          </label>
-          <input type="text" id="apk_path" placeholder="{app_path_ph}">
-        </div>
-        <div class="btn-row" style="margin-bottom:8px;">
-          <button type="button" class="btn btn-sm" onclick="detectCurrentApp()">📱 Lấy app đang mở</button>
-          <button type="button" class="btn btn-sm" onclick="loadInstalledPackages()">📋 Quét app đã cài trên máy</button>
-          <label style="display:inline-flex;align-items:center;gap:4px;margin:0;font-weight:500;">
-            <input type="checkbox" id="include-sys-pkgs"> Gồm app hệ thống
-          </label>
-          <span id="pkg-detect-status" style="font-size:12px;color:var(--muted);"></span>
-        </div>
-        <div class="field hidden" id="installed-pkg-wrap">
-          <input type="text" id="pkg-filter" placeholder="{pkg_filter_ph}" oninput="renderInstalledPackageOptions()" style="margin-bottom:6px;">
-          <select id="pkg-picker" onchange="pickInstalledPackage()"></select>
-        </div>
-        <div class="grid-2">
-          <div class="field"><label id="pkg-label">{pkg_label}</label><input type="text" id="package" value="com.example.app"></div>
-          <div class="field{android_only_cls}" id="activity-wrap"><label>Activity (tuỳ chọn)</label><input type="text" id="activity" placeholder="Tự mở bằng launcher"></div>
-        </div>
-      </div>
-      <div class="field hidden" id="flow-section"><label>File recorded_flow.json</label><input type="text" id="flow_path" placeholder="output/.../recorded_flow.json"></div>
-      <div class="field hidden" id="audit-section"><label>Thư mục ảnh PNG cần soi</label><input type="text" id="screenshots_dir" placeholder="path/to/screenshots"></div>
-      <div class="grid-2 hidden" id="compare-section">
-        <div class="field"><label>Thư mục Baseline (bản cũ)</label><input type="text" id="baseline_dir_cmp" placeholder="path/to/v1_shots"></div>
-        <div class="field"><label>Thư mục Current (bản mới)</label><input type="text" id="current_dir" placeholder="path/to/v2_shots"></div>
-      </div>
-      <div class="hidden" id="figma-section">
-        <div class="grid-2">
-          <div class="field"><label>Thư mục ảnh chụp App (hoặc 1 file .png)</label><input type="text" id="app_dir" placeholder="output/.../screenshots"></div>
-          <div class="field"><label>Thư mục ảnh Export từ Figma (nếu không dùng link)</label><input type="text" id="figma_dir" placeholder="path/to/figma_pngs"></div>
-        </div>
-        <div class="field"><label>Hoặc dán Link Frame Figma (mỗi dòng 1 link có node-id)</label><textarea id="figma_urls" placeholder="https://www.figma.com/design/<file_key>/...?node-id=12-34"></textarea></div>
-        <div class="grid-2">
-          <div class="field"><label>File figma_map.json (tuỳ chọn)</label><input type="text" id="figma_map" placeholder="path/to/figma_map.json"></div>
-          <div class="field"><label>FIGMA_TOKEN (giữ trong RAM) <span id="figma-env-badge" style="color:var(--ok);font-weight:700;"></span></label><input type="password" id="figma_token" placeholder="Bỏ trống nếu dùng thư mục PNG hoặc env"></div>
-        </div>
-        <div class="grid-2">
-          <div class="field"><label>Tỷ lệ cắt status bar trên</label><input type="number" id="crop_top" step="0.005" value="{crop_top_init}" min="0" max="0.25"></div>
-          <div class="field"><label>Tỷ lệ cắt thanh điều hướng dưới</label><input type="number" id="crop_bottom" step="0.005" value="{crop_bot_init}" min="0" max="0.25"></div>
-        </div>
-        <div class="btn-row" style="margin-bottom:8px;">
-          <button type="button" class="btn btn-sm" onclick="setFigmaCrop(0.045, 0.035)">Mẫu Android (4.5% / 3.5%)</button>
-          <button type="button" class="btn btn-sm" onclick="setFigmaCrop(0.058, 0.030)">Mẫu iOS / iPhone (5.8% / 3.0%)</button>
-        </div>
-      </div>
-      <div class="field" id="baseline-opt-section"><label>Baseline Dir so sánh hồi quy (tuỳ chọn)</label><input type="text" id="baseline_dir" placeholder="Để trống nếu không so sánh bản cũ"></div>
-    </div>
-
-    <div class="card">
-      <h2>3. Vision LLM (giữ key trong RAM, không lưu ra file)</h2>
-      <div class="grid-3">
-        <div class="field">
-          <label>Provider</label>
-          <select id="provider" onchange="onProviderChange()">
-            <option value="gemini">Gemini</option>
-            <option value="claude">Claude</option>
-            <option value="openai">OpenAI / Proxy</option>
-            <option value="mock">Mock (offline)</option>
-          </select>
-        </div>
-        <div class="field"><label>Model điều hướng</label><input type="text" id="model" placeholder="mặc định theo provider"></div>
-        <div class="field"><label>QA Model (tuỳ chọn)</label><input type="text" id="qa_model" placeholder="dùng chung model trên"></div>
-      </div>
-      <div class="grid-2">
-        <div class="field">
-          <label>API Key <span id="env-key-badge" style="color:var(--ok);font-weight:700;"></span></label>
-          <input type="password" id="api_key" placeholder="Bỏ trống nếu đã đặt biến môi trường">
-        </div>
-        <div class="field"><label>Base URL (tuỳ chọn, OpenRouter/vLLM)</label><input type="text" id="base_url" placeholder="https://api.openai.com/v1"></div>
-      </div>
-      <label class="chk-chip hidden" id="no-vlm-wrap"><input type="checkbox" id="no_vlm"> Chỉ chạy bộ dò static/pixel/diff (không gọi VLM, 0 token)</label>
-    </div>
-
-    <div class="card" id="matrix-card">
-      <h2>4. Ma trận kiểm thử (Matrix Profiles — khám phá 1 lần, replay 0 token)</h2>
-      <div class="chip-grid" id="profile-grid"></div>
-      <div class="field" style="margin-top:10px;">
-        <label>Profile tuỳ chỉnh inline (tuỳ chọn)</label>
-        <input type="text" id="custom_profile" placeholder="vd: mini_dark:dark=1,font=1.3,size=720x1280,orient=landscape">
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>
-        <span>5. Checklist kiểm tra giao diện</span>
-        <button class="btn btn-sm" onclick="openChecklistEditor(null)">+ Thêm checklist mới</button>
-      </h2>
-      <div class="chip-grid" id="checklist-grid"></div>
-      <div class="field" style="margin-top:10px;margin-bottom:0;">
-        <label>Quy tắc bổ sung nhanh (tuỳ chọn — áp dụng riêng cho lần chạy này, không cần tạo file)</label>
-        <textarea id="extra_checklist_rules" placeholder="VD: Kiểm tra nút Thanh toán luôn hiển thị rõ trên mọi màn hình&#10;Đảm bảo không có chữ tiếng Anh sót lại ở trang chủ"></textarea>
-      </div>
-    </div>
-
-    <div class="card" id="strategy-card">
-      <h2>6. Chiến lược AI, Guardrail & Tuỳ chọn thiết bị</h2>
-      <div class="grid-3">
-        <div class="field">
-          <label>Chiến lược</label>
-          <select id="strategy">
-            <option value="breadth">breadth (Quét rộng)</option>
-            <option value="deep">deep (Đi sâu form/sheet)</option>
-            <option value="chaos">chaos (Stress lỗi)</option>
-            <option value="guided">guided (Theo kịch bản)</option>
-          </select>
-        </div>
-        <div class="field"><label>Số bước tối đa</label><input type="number" id="max_steps" value="15" min="1" max="100"></div>
-        <div class="field">
-          <label>Quality Gate (--fail-on)</label>
-          <select id="fail_on">
-            <option value="none">none (Không chặn)</option>
-            <option value="critical">critical</option>
-            <option value="high">high</option>
-            <option value="medium">medium</option>
-            <option value="low">low</option>
-          </select>
-        </div>
-      </div>
-      <div class="field"><label>Nhiệm vụ AI (Mission)</label><textarea id="mission"></textarea></div>
-      <div class="grid-2">
-        <div class="field"><label>Kịch bản (mỗi dòng 1 mục, dùng cho guided)</label><textarea id="scenarios" placeholder="Mở màn cài đặt&#10;Chuyển tab lịch"></textarea></div>
-        <div class="field"><label>Deep Links (mỗi dòng 1 URI)</label><textarea id="deep_links" placeholder="myapp://settings"></textarea></div>
-      </div>
-      <div class="field"><label>Nhãn CẤM bấm (Guardrail, cách nhau dấu phẩy)</label><input type="text" id="forbidden_labels" placeholder="xoá tài khoản, đăng xuất, sos, thanh toán"></div>
-      <div class="chip-grid">
-        <label class="chk-chip"><input type="checkbox" id="keep_awake" checked> Giữ sáng màn hình USB</label>
-        <label class="chk-chip"><input type="checkbox" id="disable_animations" checked> Tắt animation</label>
-        <label class="chk-chip"><input type="checkbox" id="record_video"> Quay video MP4</label>
-        <label class="chk-chip"><input type="checkbox" id="clear_data_before_run"> Xoá data app trước khi chạy</label>
-        <label class="chk-chip"><input type="checkbox" id="detectors_enabled" checked> Dò static/pixel/overflow tự động</label>
-      </div>
+    <div class="mode-desc" id="mode-desc">
+      AI tự mở ứng dụng, điều hướng qua các màn hình, chụp ảnh và chấm lỗi giao diện theo checklist.
     </div>
   </div>
 
-  <div>
-    <div class="card">
-      <h2>
-        <span>Điều khiển chạy</span>
-        <span class="status-badge" id="job-status">IDLE</span>
-      </h2>
-      <div class="btn-row" style="margin-bottom:10px;">
-        <button class="btn btn-sm" onclick="loadPreset('standard')">Nạp mẫu Cơ bản</button>
-        <button class="btn btn-sm" onclick="loadPreset('full_matrix')">Nạp mẫu Full Matrix</button>
-        <button class="btn btn-sm" onclick="saveConfig()">Lưu JSON</button>
-      </div>
-      <div class="btn-row" style="margin-bottom:10px;">
-        <button class="btn btn-primary" id="btn-run" onclick="startRun()">▶ Chạy kiểm thử</button>
-        <button class="btn btn-danger hidden" id="btn-stop" onclick="stopRun()">■ Dừng</button>
-        <a class="btn hidden" id="btn-open-report" href="#" target="_blank" style="text-decoration:none;">Mở báo cáo HTML ↗</a>
-      </div>
-      <label>Lệnh CLI tương đương <button class="btn btn-sm" onclick="copyCli()" style="margin-left:6px;">Copy</button></label>
-      <div class="cmd-box" id="cli-preview">python3 -m mobile_visual_qa run</div>
-      <label>Log trực tiếp</label>
-      <div class="log-box" id="log-box">Sẵn sàng. Cắm điện thoại USB hoặc chọn ảnh để bắt đầu.</div>
+  <div class="layout">
+    <!-- Left Column: 3-Step Configuration -->
+    <div class="config-col">
+
+      <!-- Step 1: Device & App/Input Source -->
+      <section class="card">
+        <div class="card-head">
+          <h2 class="card-title">
+            <span class="step-num">1</span>
+            <span id="device-card-title">{dev_card_title}</span>
+          </h2>
+          <button type="button" class="btn btn-sm" id="btn-refresh-devices" onclick="refreshDevices()">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+            Quét lại
+          </button>
+        </div>
+
+        <div id="device-card">
+          <div class="grid-2{plat_wda_row_cls}" style="margin-bottom:10px;" id="plat-wda-row">
+            <div class="field{plat_picker_cls}" id="platform-picker-wrap" style="margin-bottom:0;">
+              <label for="platform">Nền tảng kiểm thử</label>
+              <select id="platform" onchange="onPlatformChange()">
+                <option value="android"{sel_android}>Android (USB / Emulator — ADB)</option>
+                <option value="ios"{sel_ios}>iOS (iPhone / Simulator — WDA)</option>
+              </select>
+            </div>
+            <div class="field{ios_only_cls}" id="wda-url-wrap" style="margin-bottom:0;">
+              <label for="wda_url">WebDriverAgent URL</label>
+              <input type="text" id="wda_url" value="http://127.0.0.1:8100" placeholder="http://127.0.0.1:8100">
+            </div>
+          </div>
+
+          <div id="ios-hint" class="info-banner{ios_only_cls}">
+            <strong>Lưu ý iOS:</strong> Cần máy Mac có Xcode &amp; <strong>WebDriverAgent (WDA)</strong> đang chạy trên iPhone / iOS Simulator (cổng <code>8100</code>).
+          </div>
+
+          <div class="device-list" id="device-list">
+            <div class="device-empty">Đang chờ quét thiết bị...</div>
+          </div>
+
+          <details class="adv">
+            <summary>Tuỳ chọn thiết bị nâng cao <span class="hint-inline" id="dev-adv-hint">{dev_adv_hint}</span></summary>
+            <div class="adv-body">
+              <div class="grid-2">
+                <div class="field" style="margin-bottom:0;">
+                  <label id="serial-label" for="serial">{serial_label}</label>
+                  <input type="text" id="serial" placeholder="Tự chọn máy đầu tiên">
+                </div>
+                <div class="field{android_only_cls}" id="avd-wrap" style="margin-bottom:0;">
+                  <label for="avd">AVD Emulator (nếu không cắm máy thật)</label>
+                  <input type="text" id="avd" placeholder="Để trống nếu dùng điện thoại USB">
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <hr class="section-divider">
+        </div>
+
+        <div id="apk-section">
+          <div class="sub-label"><span>Chọn ứng dụng cần kiểm tra</span><span id="pkg-detect-status" class="hint-inline"></span></div>
+          <div class="source-grid">
+            <div class="source-box">
+              <div class="source-box-title">Dùng app đã cài sẵn</div>
+              <div class="btn-row">
+                <button type="button" class="btn btn-sm" onclick="detectCurrentApp()">Lấy app đang mở</button>
+                <button type="button" class="btn btn-sm" onclick="loadInstalledPackages()">Quét danh sách app</button>
+              </div>
+              <label style="display:inline-flex;align-items:center;gap:5px;margin:0;font-weight:500;font-size:11.5px;color:var(--muted);cursor:pointer;">
+                <input type="checkbox" id="include-sys-pkgs" style="margin:0;accent-color:var(--primary);"> Bao gồm app hệ thống
+              </label>
+              <div class="field hidden" id="installed-pkg-wrap" style="margin-bottom:0;">
+                <input type="text" id="pkg-filter" placeholder="{pkg_filter_ph}" oninput="renderInstalledPackageOptions()" style="margin-bottom:6px;">
+                <select id="pkg-picker" onchange="pickInstalledPackage()"></select>
+              </div>
+              <div class="source-tip">Mở sẵn app trên máy rồi bấm <strong>Lấy app đang mở</strong>, hoặc quét danh sách để chọn nhanh.</div>
+            </div>
+
+            <div class="source-box">
+              <div class="source-box-title" id="file-panel-title">{file_panel_title}</div>
+              <div class="dropzone" id="apk-drop">
+                {drop_html}
+                <small>{drop_sub}</small>
+                <input type="file" id="apk-file" accept="{file_accept}" style="display:none">
+              </div>
+              <div class="field" style="margin-bottom:0;">
+                <label id="app-path-label" for="apk_path" class="sr-only">{app_path_label}</label>
+                <div class="input-with-btn">
+                  <input type="text" id="apk_path" placeholder="{app_path_ph}">
+                  <button type="button" class="btn btn-sm btn-ghost" id="btn-clear-app" onclick="clearApkPath()" title="Xoá đường dẫn file">{clear_app_label}</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-2" style="align-items:end;">
+            <div class="field" style="margin-bottom:0;">
+              <label id="pkg-label" for="package">{pkg_label}</label>
+              <input type="text" id="package" value="com.example.app">
+            </div>
+            <div class="field{android_only_cls}" id="activity-wrap" style="margin-bottom:0;">
+              <label for="activity">Activity khởi chạy <span class="hint-inline">(tuỳ chọn)</span></label>
+              <input type="text" id="activity" placeholder="Tự mở bằng launcher">
+            </div>
+          </div>
+        </div>
+
+        <div class="field hidden" id="flow-section" style="margin-top:12px;">
+          <label for="flow_path">File kịch bản <code>recorded_flow.json</code></label>
+          <input type="text" id="flow_path" placeholder="output/.../recorded_flow.json">
+        </div>
+
+        <div class="field hidden" id="audit-section">
+          <label for="screenshots_dir">Thư mục ảnh PNG cần soi lỗi</label>
+          <input type="text" id="screenshots_dir" placeholder="path/to/screenshots">
+        </div>
+
+        <div class="grid-2 hidden" id="compare-section">
+          <div class="field"><label for="baseline_dir_cmp">Thư mục Baseline (bản cũ)</label><input type="text" id="baseline_dir_cmp" placeholder="path/to/v1_shots"></div>
+          <div class="field"><label for="current_dir">Thư mục Current (bản mới)</label><input type="text" id="current_dir" placeholder="path/to/v2_shots"></div>
+        </div>
+
+        <div class="hidden" id="figma-section">
+          <div class="grid-2">
+            <div class="field"><label for="app_dir">Thư mục ảnh App (hoặc 1 file .png)</label><input type="text" id="app_dir" placeholder="output/.../screenshots"></div>
+            <div class="field"><label for="figma_dir">Thư mục ảnh Export từ Figma <span class="hint-inline">(nếu không dùng link)</span></label><input type="text" id="figma_dir" placeholder="path/to/figma_pngs"></div>
+          </div>
+          <div class="field">
+            <label for="figma_urls">Hoặc dán Link Frame Figma <span class="hint-inline">(mỗi dòng 1 link có node-id)</span></label>
+            <textarea id="figma_urls" placeholder="https://www.figma.com/design/<file_key>/...?node-id=12-34"></textarea>
+          </div>
+          <div class="grid-2">
+            <div class="field"><label for="figma_map">File <code>figma_map.json</code> <span class="hint-inline">(tuỳ chọn)</span></label><input type="text" id="figma_map" placeholder="path/to/figma_map.json"></div>
+            <div class="field"><label for="figma_token">FIGMA_TOKEN <span class="hint-inline">(chỉ giữ trong RAM)</span> <span id="figma-env-badge" class="env-badge"></span></label><input type="password" id="figma_token" placeholder="Bỏ trống nếu dùng PNG hoặc env"></div>
+          </div>
+          <details class="adv">
+            <summary>Cắt thanh hệ thống khi so sánh Figma <span class="hint-inline">(Status bar / Home indicator)</span></summary>
+            <div class="adv-body">
+              <div class="grid-2" style="margin-bottom:8px;">
+                <div class="field" style="margin-bottom:0;"><label for="crop_top">Tỷ lệ cắt cạnh trên</label><input type="number" id="crop_top" step="0.005" value="{crop_top_init}" min="0" max="0.25"></div>
+                <div class="field" style="margin-bottom:0;"><label for="crop_bottom">Tỷ lệ cắt cạnh dưới</label><input type="number" id="crop_bottom" step="0.005" value="{crop_bot_init}" min="0" max="0.25"></div>
+              </div>
+              <div class="btn-row">
+                <button type="button" class="btn btn-xs" onclick="setFigmaCrop(0.045, 0.035)">Mẫu Android (4.5% / 3.5%)</button>
+                <button type="button" class="btn btn-xs" onclick="setFigmaCrop(0.058, 0.030)">Mẫu iOS / iPhone (5.8% / 3.0%)</button>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <details class="adv" id="baseline-opt-section">
+          <summary>So sánh hồi quy với bản cũ <span class="hint-inline">(tuỳ chọn)</span></summary>
+          <div class="adv-body">
+            <div class="field" style="margin-bottom:0;">
+              <label for="baseline_dir">Thư mục ảnh Baseline</label>
+              <input type="text" id="baseline_dir" placeholder="Để trống nếu không so sánh với bản cũ">
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <!-- Step 2: Vision LLM -->
+      <section class="card">
+        <div class="card-head">
+          <h2 class="card-title"><span class="step-num">2</span>Trí tuệ nhân tạo (Vision LLM)</h2>
+          <span class="card-meta">API key chỉ giữ trong RAM</span>
+        </div>
+
+        <div class="grid-2">
+          <div class="field" style="margin-bottom:0;">
+            <label for="provider">Nhà cung cấp</label>
+            <select id="provider" onchange="onProviderChange()">
+              <option value="gemini">Google Gemini</option>
+              <option value="claude">Anthropic Claude</option>
+              <option value="openai">OpenAI / Compatible Proxy</option>
+              <option value="mock">Mock (thử nhanh offline)</option>
+            </select>
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label for="api_key">API Key <span id="env-key-badge" class="env-badge"></span></label>
+            <input type="password" id="api_key" placeholder="Bỏ trống nếu đã đặt biến môi trường">
+          </div>
+        </div>
+
+        <label class="chk-chip hidden" id="no-vlm-wrap" style="margin-top:10px;">
+          <input type="checkbox" id="no_vlm"> Chỉ chạy bộ dò static / pixel / diff (không gọi AI, 0 token)
+        </label>
+
+        <details class="adv">
+          <summary>Tuỳ chọn Model &amp; Proxy nâng cao</summary>
+          <div class="adv-body">
+            <div class="grid-3">
+              <div class="field" style="margin-bottom:0;"><label for="model">Model điều hướng</label><input type="text" id="model" placeholder="mặc định theo provider"></div>
+              <div class="field" style="margin-bottom:0;"><label for="qa_model">QA Model (tuỳ chọn)</label><input type="text" id="qa_model" placeholder="dùng chung model trên"></div>
+              <div class="field" style="margin-bottom:0;"><label for="base_url">Base URL (OpenRouter / vLLM)</label><input type="text" id="base_url" placeholder="https://api.openai.com/v1"></div>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <!-- Step 3: Scope, Matrix, Checklists & Advanced Strategy -->
+      <section class="card">
+        <div class="card-head">
+          <h2 class="card-title"><span class="step-num">3</span>Phạm vi &amp; Quy tắc kiểm tra</h2>
+          <span class="card-meta" id="scope-summary"></span>
+        </div>
+
+        <div id="matrix-card">
+          <div class="sub-label">
+            <span>Chế độ màn hình (Matrix)</span>
+            <span class="hint-inline">Khám phá 1 lần, tự replay lại các chế độ</span>
+          </div>
+          <div class="chip-grid" id="profile-grid"></div>
+          <hr class="section-divider">
+        </div>
+
+        <div class="sub-label">
+          <span>Checklist kiểm tra giao diện</span>
+          <button type="button" class="btn btn-xs" onclick="openChecklistEditor(null)">+ Thêm checklist</button>
+        </div>
+        <div class="chip-grid" id="checklist-grid"></div>
+
+        <details class="adv" id="adv-scope-details">
+          <summary id="adv-scope-summary">Thiết lập nâng cao <span class="hint-inline">(Chiến lược AI, Guardrail, Quy tắc nhanh)</span></summary>
+          <div class="adv-body">
+            <div id="matrix-custom-wrap" class="field">
+              <label for="custom_profile">Profile màn hình tuỳ chỉnh <span class="hint-inline">(tuỳ chọn)</span></label>
+              <input type="text" id="custom_profile" placeholder="vd: mini_dark:dark=1,font=1.3,size=720x1280,orient=landscape">
+            </div>
+
+            <div class="field">
+              <label for="extra_checklist_rules">Quy tắc bổ sung nhanh <span class="hint-inline">(áp dụng riêng cho lần chạy này, không cần tạo file)</span></label>
+              <textarea id="extra_checklist_rules" placeholder="VD: Nút Thanh toán phải luôn hiển thị rõ&#10;Không để sót chữ tiếng Anh ở trang chủ"></textarea>
+            </div>
+
+            <div id="strategy-card">
+              <div class="adv-group-title">Chiến lược khám phá &amp; Quality Gate</div>
+              <div class="grid-3">
+                <div class="field">
+                  <label for="strategy">Chiến lược AI</label>
+                  <select id="strategy">
+                    <option value="breadth">Quét rộng (breadth)</option>
+                    <option value="deep">Đi sâu form (deep)</option>
+                    <option value="chaos">Stress lỗi (chaos)</option>
+                    <option value="guided">Theo kịch bản (guided)</option>
+                  </select>
+                </div>
+                <div class="field"><label for="max_steps">Số bước tối đa</label><input type="number" id="max_steps" value="15" min="1" max="100"></div>
+                <div class="field">
+                  <label for="fail_on">Ngưỡng chặn lỗi</label>
+                  <select id="fail_on">
+                    <option value="none">Không chặn (none)</option>
+                    <option value="critical">Critical</option>
+                    <option value="high">High</option>
+                    <option value="medium">Medium</option>
+                    <option value="low">Low</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="field"><label for="mission">Nhiệm vụ AI (Mission)</label><textarea id="mission"></textarea></div>
+              <div class="grid-2">
+                <div class="field"><label for="scenarios">Kịch bản guided <span class="hint-inline">(mỗi dòng 1 mục)</span></label><textarea id="scenarios" placeholder="Mở màn cài đặt&#10;Chuyển tab lịch"></textarea></div>
+                <div class="field"><label for="deep_links">Deep Links <span class="hint-inline">(mỗi dòng 1 URI)</span></label><textarea id="deep_links" placeholder="myapp://settings"></textarea></div>
+              </div>
+
+              <div class="adv-group-title">An toàn &amp; Tuỳ chọn thiết bị</div>
+              <div class="field"><label for="forbidden_labels">Nhãn cấm bấm (Guardrail, cách nhau dấu phẩy)</label><input type="text" id="forbidden_labels" placeholder="xoá tài khoản, đăng xuất, sos, thanh toán"></div>
+              <div class="chip-grid">
+                <label class="chk-chip"><input type="checkbox" id="keep_awake" checked> Giữ sáng màn hình</label>
+                <label class="chk-chip"><input type="checkbox" id="disable_animations" checked> Tắt animation</label>
+                <label class="chk-chip"><input type="checkbox" id="record_video"> Quay video MP4</label>
+                <label class="chk-chip"><input type="checkbox" id="clear_data_before_run"> Xoá data trước khi chạy</label>
+                <label class="chk-chip"><input type="checkbox" id="detectors_enabled" checked> Dò lỗi static/pixel tự động</label>
+              </div>
+            </div>
+          </div>
+        </details>
+      </section>
     </div>
 
-    <div class="card hidden" id="report-preview-card">
-      <h2><span>Xem nhanh báo cáo</span></h2>
-      <iframe id="report-frame" src="about:blank"></iframe>
-    </div>
+    <!-- Right Sticky Sidebar: Action, Logs & History -->
+    <aside class="sidebar">
+      <section class="card">
+        <div class="card-head" style="margin-bottom:12px;">
+          <h2 class="card-title">Điều khiển chạy</h2>
+          <span class="status-badge st-idle" id="job-status">SẴN SÀNG</span>
+        </div>
 
-    <div class="card">
-      <h2>
-        <span>Lịch sử các lần chạy</span>
-        <button class="btn btn-sm" onclick="loadHistory()">↻</button>
-      </h2>
-      <div id="history-list"><div style="color:var(--muted);font-size:12px;">Chưa có báo cáo nào.</div></div>
-    </div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <button type="button" class="btn btn-primary btn-lg" id="btn-run" onclick="startRun()">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            Bắt đầu kiểm thử
+          </button>
+          <button type="button" class="btn btn-danger btn-lg hidden" id="btn-stop" onclick="stopRun()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+            Dừng kiểm thử
+          </button>
+          <a class="btn btn-lg hidden" id="btn-open-report" href="#" target="_blank">
+            Mở báo cáo HTML ↗
+          </a>
+        </div>
+
+        <div class="preset-bar">
+          <span class="preset-label">Mẫu cấu hình</span>
+          <div class="btn-row" style="gap:5px;">
+            <button type="button" class="btn btn-xs" onclick="loadPreset('standard')">Cơ bản</button>
+            <button type="button" class="btn btn-xs" onclick="loadPreset('full_matrix')">Full Matrix</button>
+            <button type="button" class="btn btn-xs" onclick="saveConfig()">Lưu JSON</button>
+          </div>
+        </div>
+
+        <div class="console-head">
+          <label style="margin:0;">Log trực tiếp</label>
+          <button type="button" class="btn btn-xs btn-ghost" onclick="clearLogs()">Xoá log</button>
+        </div>
+        <div class="log-box" id="log-box">Sẵn sàng. Chọn thiết bị hoặc nguồn ảnh ở bên trái để bắt đầu.</div>
+
+        <details class="adv" style="margin-top:11px;">
+          <summary>Lệnh CLI tương đương</summary>
+          <div class="adv-body" style="padding:10px;">
+            <div class="cmd-box" id="cli-preview">python3 -m mobile_visual_qa run</div>
+            <div style="margin-top:7px;display:flex;justify-content:flex-end;">
+              <button type="button" class="btn btn-xs" onclick="copyCli()">Copy lệnh</button>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <section class="card">
+        <div class="card-head" style="margin-bottom:10px;">
+          <h2 class="card-title">Lịch sử các lần chạy</h2>
+          <button type="button" class="btn btn-xs btn-ghost" onclick="loadHistory()" title="Tải lại lịch sử">↻ Làm mới</button>
+        </div>
+        <div class="history-list" id="history-list">
+          <div style="color:var(--muted);font-size:12px;">Chưa có báo cáo nào.</div>
+        </div>
+      </section>
+    </aside>
   </div>
-</div>
 
+  <!-- Full-width report preview -->
+  <section class="card report-preview-wrap hidden" id="report-preview-card">
+    <div class="card-head">
+      <h2 class="card-title">Xem nhanh báo cáo vừa chạy</h2>
+      <a class="btn btn-sm" id="btn-open-report-2" href="#" target="_blank">Mở tab mới ↗</a>
+    </div>
+    <iframe id="report-frame" src="about:blank" title="Xem nhanh báo cáo HTML"></iframe>
+  </section>
+</main>
+
+<!-- Checklist Editor Modal -->
 <div class="modal hidden" id="chk-modal" onclick="if(event.target===this)this.classList.add('hidden')">
-  <div class="modal-box">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-      <strong id="chk-modal-title">Checklist</strong>
-      <button class="btn btn-sm" onclick="document.getElementById('chk-modal').classList.add('hidden')">Đóng</button>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="chk-modal-title">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+      <strong id="chk-modal-title" style="font-size:15px;">Checklist</strong>
+      <button type="button" class="btn btn-xs btn-ghost" onclick="document.getElementById('chk-modal').classList.add('hidden')">✕ Đóng</button>
     </div>
     <div class="field">
-      <label>Tên file checklist (chữ không dấu, số, _, -, kết thúc .md)</label>
+      <label for="chk-edit-name">Tên file checklist <span class="hint-inline">(không dấu, số, _, -, kết thúc .md)</span></label>
       <input type="text" id="chk-edit-name" placeholder="vd: my_app_rules.md">
-      <div id="chk-edit-hint" style="font-size:11px;color:var(--muted);margin-top:4px;"></div>
+      <div id="chk-edit-hint" style="font-size:11.5px;color:var(--muted);margin-top:4px;"></div>
     </div>
     <div class="field">
-      <label>Nội dung Markdown</label>
+      <label for="chk-edit-body">Nội dung Markdown</label>
       <textarea id="chk-edit-body" class="modal-editor-textarea" placeholder="# Checklist kiểm tra giao diện&#10;&#10;- Quy tắc 1..."></textarea>
     </div>
-    <div class="btn-row" style="justify-content:space-between;">
-      <button class="btn btn-danger btn-sm hidden" id="chk-btn-delete" onclick="deleteEditingChecklist()">Xoá checklist</button>
+    <div class="btn-row" style="justify-content:space-between;margin-top:14px;">
+      <button type="button" class="btn btn-danger btn-sm hidden" id="chk-btn-delete" onclick="deleteEditingChecklist()">Xoá checklist</button>
       <div class="btn-row" style="margin-left:auto;">
-        <button class="btn btn-sm" onclick="document.getElementById('chk-modal').classList.add('hidden')">Huỷ</button>
-        <button class="btn btn-primary btn-sm" onclick="saveChecklistEditor()">Lưu checklist</button>
+        <button type="button" class="btn btn-sm" onclick="document.getElementById('chk-modal').classList.add('hidden')">Huỷ</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="saveChecklistEditor()">Lưu checklist</button>
       </div>
     </div>
   </div>
 </div>
+
+<div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
 <script>
 const CSRF = {json.dumps(csrf_token)};
@@ -1143,6 +1864,36 @@ let APP_STATE = null;
 let CURRENT_MODE = 'run';
 let LOG_IDX = 0;
 let POLL_TIMER = null;
+let TOAST_TIMER = null;
+
+const MODE_DESCRIPTIONS = {{
+  'run': 'AI tự mở ứng dụng, điều hướng qua các màn hình, chụp ảnh và chấm lỗi giao diện theo checklist.',
+  'replay': 'Chạy lại kịch bản recorded_flow.json trên nhiều chế độ màn hình (Light/Dark/Chữ lớn) để bắt lỗi hồi quy nhanh.',
+  'audit': 'Phân tích trực tiếp thư mục ảnh PNG có sẵn — không cần cắm điện thoại.',
+  'compare': 'So sánh song song 2 thư mục ảnh (bản cũ vs bản mới) để phát hiện khác biệt giao diện.',
+  'figma-compare': 'So sánh ảnh chụp app thực tế với thiết kế gốc trên Figma (link frame hoặc thư mục PNG).'
+}};
+
+const STATUS_LABELS = {{
+  'idle': 'SẴN SÀNG',
+  'running': 'ĐANG CHẠY',
+  'completed': 'HOÀN TẤT',
+  'gate_failed': 'FAIL GATE',
+  'failed': 'LỖI',
+  'stopped': 'ĐÃ DỪNG'
+}};
+
+function showToast(msg, kind = 'info') {{
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className = 'toast' + (kind === 'error' ? ' error' : (kind === 'ok' ? ' ok' : ''));
+  if (TOAST_TIMER) clearTimeout(TOAST_TIMER);
+  TOAST_TIMER = setTimeout(() => el.classList.add('hidden'), 3200);
+}}
+
+function clearLogs() {{
+  document.getElementById('log-box').textContent = 'Log đã xoá.';
+}}
 
 async function api(url, opts = {{}}) {{
   const headers = Object.assign({{ 'X-VQA-Token': CSRF }}, opts.headers || {{}});
@@ -1152,9 +1903,45 @@ async function api(url, opts = {{}}) {{
   return data;
 }}
 
+function updateScopeSummary() {{
+  const el = document.getElementById('scope-summary');
+  if (!el) return;
+  const needDev = (CURRENT_MODE === 'run' || CURRENT_MODE === 'replay');
+  const mCount = document.querySelectorAll('.prof-chk:checked').length;
+  const cCount = document.querySelectorAll('.chk-chk:checked').length;
+  el.textContent = needDev
+    ? `${{mCount}} chế độ · ${{cCount}} checklist`
+    : `${{cCount}} checklist`;
+}}
+
+function updateStep1Title() {{
+  const t = document.getElementById('device-card-title');
+  const btn = document.getElementById('btn-refresh-devices');
+  const isIos = activePlatform() === 'ios';
+  const needDev = (CURRENT_MODE === 'run' || CURRENT_MODE === 'replay');
+  if (!needDev) {{
+    const map = {{
+      'audit': 'Nguồn ảnh PNG cần kiểm tra',
+      'compare': 'Chọn 2 thư mục ảnh để so sánh',
+      'figma-compare': 'Ảnh App & Thiết kế Figma'
+    }};
+    t.textContent = map[CURRENT_MODE] || 'Nguồn dữ liệu kiểm tra';
+    if (btn) btn.classList.add('hidden');
+  }} else {{
+    t.textContent = isIos ? 'Thiết bị iOS & Ứng dụng' : 'Thiết bị Android & Ứng dụng';
+    if (btn) btn.classList.remove('hidden');
+  }}
+}}
+
 function setMode(mode) {{
   CURRENT_MODE = mode;
-  document.querySelectorAll('#mode-tabs .tab').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+  document.querySelectorAll('#mode-tabs .tab').forEach(b => {{
+    const active = b.dataset.mode === mode;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-selected', active ? 'true' : 'false');
+  }});
+  const desc = document.getElementById('mode-desc');
+  if (desc) desc.textContent = MODE_DESCRIPTIONS[mode] || '';
   const needDev = (mode === 'run' || mode === 'replay');
   document.getElementById('device-card').classList.toggle('hidden', !needDev);
   document.getElementById('apk-section').classList.toggle('hidden', !needDev);
@@ -1164,32 +1951,44 @@ function setMode(mode) {{
   document.getElementById('figma-section').classList.toggle('hidden', mode !== 'figma-compare');
   document.getElementById('baseline-opt-section').classList.toggle('hidden', mode === 'compare' || mode === 'figma-compare');
   document.getElementById('matrix-card').classList.toggle('hidden', !needDev);
+  document.getElementById('matrix-custom-wrap').classList.toggle('hidden', !needDev);
   document.getElementById('strategy-card').classList.toggle('hidden', mode !== 'run');
   document.getElementById('no-vlm-wrap').classList.toggle('hidden', needDev);
+  const advSum = document.getElementById('adv-scope-summary');
+  if (advSum) {{
+    advSum.innerHTML = mode === 'run'
+      ? 'Thiết lập nâng cao <span class="hint-inline">(Chiến lược AI, Guardrail, Quy tắc nhanh)</span>'
+      : 'Quy tắc bổ sung nhanh <span class="hint-inline">(tuỳ chọn cho lần chạy này)</span>';
+  }}
+  updateStep1Title();
+  updateScopeSummary();
   updateCliPreview();
 }}
 
 document.querySelectorAll('#mode-tabs .tab').forEach(btn => btn.addEventListener('click', () => setMode(btn.dataset.mode)));
+document.addEventListener('keydown', e => {{
+  if (e.key === 'Escape') document.getElementById('chk-modal').classList.add('hidden');
+}});
 
 function renderEnv(env) {{
   const pills = [];
-  pills.push(`<span class="pill ok">Python ${{env.python}}</span>`);
-  pills.push(`<span class="pill ${{env.pillow ? 'ok' : 'warn'}}">Pillow ${{env.pillow || 'MISS'}}</span>`);
+  pills.push(`<span class="pill ok" title="Phiên bản Python">Python ${{env.python}}</span>`);
+  pills.push(`<span class="pill ${{env.pillow ? 'ok' : 'warn'}}" title="Thư viện xử lý ảnh Pillow">Pillow ${{env.pillow || 'thiếu'}}</span>`);
   if (UI_PLATFORM === 'android' || UI_PLATFORM === 'all') {{
-    pills.push(`<span class="pill ${{env.adb_path ? 'ok' : 'warn'}}">ADB ${{env.adb_path ? 'OK' : 'MISS'}}</span>`);
-    pills.push(`<span class="pill ${{env.kvm_ok ? 'ok' : 'warn'}}">KVM ${{env.kvm_ok ? 'OK' : 'OFF'}}</span>`);
+    pills.push(`<span class="pill ${{env.adb_path ? 'ok' : 'warn'}}" title="Android Debug Bridge">ADB ${{env.adb_path ? 'OK' : 'thiếu'}}</span>`);
+    pills.push(`<span class="pill ${{env.kvm_ok ? 'ok' : 'warn'}}" title="Tăng tốc ảo hoá KVM cho Emulator">KVM ${{env.kvm_ok ? 'OK' : 'Tắt'}}</span>`);
   }}
   if (UI_PLATFORM === 'ios' || UI_PLATFORM === 'all') {{
-    if (env.xcrun_path) pills.push(`<span class="pill ok">Xcode OK</span>`);
-    pills.push(`<span class="pill ${{env.wda_ok ? 'ok' : 'warn'}}">iOS WDA ${{env.wda_ok ? 'OK' : 'OFF'}}</span>`);
+    if (env.xcrun_path) pills.push(`<span class="pill ok" title="Xcode CLI tools">Xcode OK</span>`);
+    pills.push(`<span class="pill ${{env.wda_ok ? 'ok' : 'warn'}}" title="Trạng thái WebDriverAgent">WDA ${{env.wda_ok ? 'OK' : 'Tắt'}}</span>`);
   }}
   ['gemini', 'claude', 'openai'].forEach(p => {{
-    if (env.api_keys[p]) pills.push(`<span class="pill ok">${{p.toUpperCase()}} KEY</span>`);
+    if (env.api_keys[p]) pills.push(`<span class="pill ok" title="Đã cấu hình biến môi trường API key">${{p.toUpperCase()}}</span>`);
   }});
   if (env.figma_token_env) {{
-    pills.push(`<span class="pill ok">FIGMA TOKEN</span>`);
+    pills.push(`<span class="pill ok" title="Đã cấu hình FIGMA_TOKEN">FIGMA</span>`);
     const fb = document.getElementById('figma-env-badge');
-    if (fb) fb.textContent = '(đã có trong env)';
+    if (fb) fb.textContent = '(có trong env)';
   }}
   document.getElementById('env-pills').innerHTML = pills.join('');
 }}
@@ -1200,39 +1999,41 @@ function activePlatform() {{
 
 function dropzonePlaceholderHtml(isIos) {{
   return isIos
-    ? 'Kéo thả file <strong>.ipa</strong> vào đây hoặc bấm để chọn (bỏ qua nếu app đã cài sẵn)'
-    : 'Kéo thả file <strong>.apk</strong> vào đây hoặc bấm để chọn (bỏ qua nếu app đã cài sẵn)';
+    ? '<span><strong>Thả file .ipa</strong> hoặc bấm để chọn</span><small>Tự động đọc Bundle ID</small>'
+    : '<span><strong>Thả file .apk</strong> hoặc bấm để chọn</span><small>Tự động đọc Package</small>';
 }}
 
 function onPlatformChange() {{
   const plat = activePlatform();
   const isIos = plat === 'ios';
   document.getElementById('platform').value = plat;
-  document.getElementById('device-card-title').textContent = isIos
-    ? '1. Thiết bị iOS (iPhone / Simulator — WDA)'
-    : '1. Thiết bị Android (tự nhận qua ADB)';
   document.getElementById('serial-label').textContent = isIos
     ? 'UDID iOS (nếu nhiều máy)'
     : 'Serial ADB (nếu nhiều máy)';
+  const advHint = document.getElementById('dev-adv-hint');
+  if (advHint) advHint.textContent = isIos ? '(UDID thủ công)' : '(Serial thủ công / Emulator)';
+  const platRow = document.getElementById('plat-wda-row');
+  if (platRow) platRow.classList.toggle('hidden', UI_PLATFORM !== 'all' && !isIos);
   document.getElementById('wda-url-wrap').classList.toggle('hidden', !isIos);
   document.getElementById('ios-hint').classList.toggle('hidden', !isIos);
   document.getElementById('avd-wrap').classList.toggle('hidden', isIos);
   document.getElementById('activity-wrap').classList.toggle('hidden', isIos);
   document.getElementById('apk-file').setAttribute('accept', isIos ? '.ipa' : '.apk');
+  document.getElementById('file-panel-title').textContent = isIos ? 'Cài từ file .ipa' : 'Cài từ file .apk';
   document.getElementById('app-path-label').textContent = isIos
-    ? 'Đường dẫn file .ipa / .app (để trống nếu dùng app đã cài sẵn)'
-    : 'Đường dẫn file .apk (để trống nếu dùng app đã cài sẵn)';
-  document.getElementById('btn-clear-app').textContent = isIos ? 'Xoá file app' : 'Xoá APK';
+    ? 'Hoặc đường dẫn file .ipa / .app'
+    : 'Hoặc đường dẫn file .apk';
   document.getElementById('apk_path').placeholder = isIos
     ? 'path/to/MyApp.ipa hoặc MyApp.app'
     : 'path/to/app.apk';
   document.getElementById('pkg-label').textContent = isIos ? 'Bundle ID' : 'Package name';
   document.getElementById('pkg-filter').placeholder = isIos
     ? 'Gõ để lọc nhanh Bundle ID...'
-    : 'Gõ để lọc nhanh package (vd: shopee, bank, vn...)';
+    : 'Gõ để lọc nhanh package (vd: shopee, bank...)';
   if (!document.getElementById('apk_path').value.trim()) {{
     document.getElementById('apk-drop').innerHTML = dropzonePlaceholderHtml(isIos);
   }}
+  updateStep1Title();
   updateCliPreview();
 }}
 
@@ -1240,18 +2041,21 @@ function setFigmaCrop(top, bottom) {{
   document.getElementById('crop_top').value = top;
   document.getElementById('crop_bottom').value = bottom;
   updateCliPreview();
+  showToast(`Đã áp dụng tỷ lệ cắt ${{Math.round(top * 1000) / 10}}% / ${{Math.round(bottom * 1000) / 10}}%`, 'ok');
 }}
 
 function renderDevices(devices) {{
   const wrap = document.getElementById('device-list');
   if (!devices.length) {{
+    let msg = '';
     if (UI_PLATFORM === 'ios') {{
-      wrap.innerHTML = '<div style="color:var(--muted);font-size:13px;">Chưa phát hiện iPhone hoặc iOS Simulator (Booted) nào. Mở Simulator hoặc cắm iPhone và bật WebDriverAgent rồi bấm Quét lại.</div>';
+      msg = 'Chưa thấy iPhone hoặc iOS Simulator (Booted). Mở Simulator hoặc bật WebDriverAgent rồi bấm Quét lại.';
     }} else if (UI_PLATFORM === 'android') {{
-      wrap.innerHTML = '<div style="color:var(--muted);font-size:13px;">Chưa phát hiện thiết bị ADB nào. Cắm điện thoại Android USB (bật USB Debugging) rồi bấm Quét lại.</div>';
+      msg = 'Chưa thấy thiết bị ADB nào. Cắm điện thoại Android (bật USB Debugging) hoặc mở Emulator rồi bấm Quét lại.';
     }} else {{
-      wrap.innerHTML = '<div style="color:var(--muted);font-size:13px;">Chưa phát hiện thiết bị Android (ADB) hoặc iOS (Simulator / WDA) nào.</div>';
+      msg = 'Chưa thấy thiết bị Android (ADB) hoặc iOS (Simulator / WDA) nào.';
     }}
+    wrap.innerHTML = `<div class="device-empty">${{msg}}</div>`;
     return;
   }}
   const currentSerial = document.getElementById('serial').value;
@@ -1260,16 +2064,20 @@ function renderDevices(devices) {{
     const plat = d.platform === 'ios' ? 'ios' : 'android';
     const badge = plat === 'ios'
       ? (d.is_simulator ? 'iOS Simulator' : 'iPhone USB')
-      : (d.is_emulator ? 'Android Emulator' : 'Android');
+      : (d.is_emulator ? 'Emulator' : 'Android USB');
     const osLabel = plat === 'ios' ? 'iOS' : 'Android';
     const label = d.model ? `${{d.manufacturer}} ${{d.model}}` : badge;
-    const size = d.screen_size ? `${{d.screen_size[0]}}×${{d.screen_size[1]}} @${{d.density_dpi || '?'}}dpi` : '';
+    const size = d.screen_size ? `${{d.screen_size[0]}}×${{d.screen_size[1]}}` : '';
+    const dpi = d.density_dpi ? `@${{d.density_dpi}}dpi` : '';
     return `<div class="device-card ${{active ? 'selected' : ''}}" onclick="selectDevice('${{d.serial}}', '${{plat}}')">
-      <input type="radio" name="dev_pick" ${{active ? 'checked' : ''}}>
-      <div>
-        <strong>${{label}}</strong> <span class="chk-tag" style="margin-left:4px;">${{badge}}</span>
-        <span style="color:var(--muted)">(${{d.serial}} · ${{d.state}})</span>
-        <div style="font-size:12px;color:var(--muted)">${{osLabel}} ${{d.android_version || '?'}} · ${{d.abi || '?'}} ${{size ? '· ' + size : ''}}</div>
+      <input type="radio" name="dev_pick" ${{active ? 'checked' : ''}} aria-label="${{label}}">
+      <div style="min-width:0;flex:1;">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <strong style="font-size:13px;">${{label}}</strong>
+          <span class="chk-tag">${{badge}}</span>
+          <span style="color:var(--muted);font-size:11.5px;">${{d.state}}</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--muted);margin-top:2px;">${{osLabel}} ${{d.android_version || '?'}} · ${{d.serial}}${{size ? ' · ' + size : ''}} ${{dpi}}</div>
       </div>
     </div>`;
   }}).join('');
@@ -1299,8 +2107,9 @@ async function refreshDevices() {{
     const data = await api('/api/devices' + qs);
     if (APP_STATE) APP_STATE.devices = data.devices;
     renderDevices(data.devices);
+    showToast(`Tìm thấy ${{data.devices.length}} thiết bị.`, 'ok');
   }} catch (e) {{
-    alert('Lỗi quét thiết bị: ' + e.message);
+    showToast('Lỗi quét thiết bị: ' + e.message, 'error');
   }}
 }}
 
@@ -1331,11 +2140,12 @@ async function detectCurrentApp() {{
     document.getElementById('activity').value = '';
     clearApkPath();
     CURRENT_DEVICE_PKG = data.package;
-    statusEl.textContent = `Đã lấy app đang mở: ${{data.package}} (${{data.serial}})`;
+    statusEl.textContent = `Đang mở: ${{data.package}}`;
+    showToast(`Đã lấy app đang mở: ${{data.package}}`, 'ok');
     updateCliPreview();
   }} catch (e) {{
     statusEl.textContent = '';
-    alert('Không lấy được app đang mở: ' + e.message);
+    showToast('Không lấy được app đang mở: ' + e.message, 'error');
   }}
 }}
 
@@ -1345,7 +2155,7 @@ async function loadInstalledPackages() {{
   const platform = document.getElementById('platform').value;
   const wdaUrl = document.getElementById('wda_url').value.trim();
   const incSys = document.getElementById('include-sys-pkgs').checked;
-  statusEl.textContent = 'Đang quét danh sách app...';
+  statusEl.textContent = 'Đang quét danh sách...';
   try {{
     const params = new URLSearchParams();
     if (serial) params.set('serial', serial);
@@ -1358,10 +2168,10 @@ async function loadInstalledPackages() {{
     document.getElementById('installed-pkg-wrap').classList.remove('hidden');
     document.getElementById('pkg-filter').value = '';
     renderInstalledPackageOptions(CURRENT_DEVICE_PKG);
-    statusEl.textContent = `Tìm thấy ${{INSTALLED_PACKAGES.length}} ứng dụng trên ${{data.serial}}.`;
+    statusEl.textContent = `Tìm thấy ${{INSTALLED_PACKAGES.length}} ứng dụng`;
   }} catch (e) {{
     statusEl.textContent = '';
-    alert('Không quét được app đã cài: ' + e.message);
+    showToast('Không quét được app đã cài: ' + e.message, 'error');
   }}
 }}
 
@@ -1394,7 +2204,7 @@ function onProviderChange() {{
   const p = document.getElementById('provider').value;
   const badge = document.getElementById('env-key-badge');
   if (APP_STATE && APP_STATE.env.api_keys[p]) {{
-    badge.textContent = '(đã có trong biến môi trường)';
+    badge.textContent = '(đã có trong env)';
   }} else {{
     badge.textContent = '';
   }}
@@ -1406,9 +2216,10 @@ function renderProfiles(profiles) {{
   const defaults = new Set(['light', 'dark', 'large-font']);
   grid.innerHTML = Object.values(profiles).map(p => `
     <label class="chk-chip" title="${{p.description}}">
-      <input type="checkbox" class="prof-chk" value="${{p.name}}" ${{defaults.has(p.name) ? 'checked' : ''}} onchange="updateCliPreview()">
+      <input type="checkbox" class="prof-chk" value="${{p.name}}" ${{defaults.has(p.name) ? 'checked' : ''}} onchange="updateScopeSummary();updateCliPreview()">
       <span><strong>${{p.name}}</strong></span>
     </label>`).join('');
+  updateScopeSummary();
 }}
 
 let EDITING_CHK_SOURCE = '';
@@ -1430,12 +2241,13 @@ function renderChecklists(checklists, preserveSelected = false) {{
         ? `<button type="button" class="chk-act del" onclick="deleteChecklist('${{c.filename}}', true)">khôi phục</button>`
         : '');
     return `<span class="chk-chip">
-      <input type="checkbox" class="chk-chk" data-filename="${{c.filename}}" value="${{c.path}}" ${{checked ? 'checked' : ''}} onchange="updateCliPreview()">
+      <input type="checkbox" class="chk-chk" data-filename="${{c.filename}}" value="${{c.path}}" ${{checked ? 'checked' : ''}} onchange="updateScopeSummary();updateCliPreview()">
       <span>${{c.filename}}</span>${{tag}}
       <button type="button" class="chk-act" onclick="openChecklistEditor('${{c.filename}}')">sửa</button>
       ${{rmBtn}}
     </span>`;
   }}).join('');
+  updateScopeSummary();
 }}
 
 async function openChecklistEditor(filename) {{
@@ -1450,9 +2262,10 @@ async function openChecklistEditor(filename) {{
     nameEl.value = '';
     nameEl.readOnly = false;
     bodyEl.value = '# Checklist kiểm tra giao diện\\n\\n- Kiểm tra tràn chữ, cắt chữ (...), đè chữ.\\n- Kiểm tra nút bấm rõ ràng, không bị thanh điều hướng che.\\n';
-    hintEl.textContent = 'File mới sẽ được lưu vào thư mục custom_checklists/ (an toàn cả trên bản Windows .exe).';
+    hintEl.textContent = 'Lưu tại thư mục custom_checklists/ (dùng được cả trên bản đóng gói).';
     delBtn.classList.add('hidden');
     document.getElementById('chk-modal').classList.remove('hidden');
+    nameEl.focus();
     return;
   }}
   try {{
@@ -1463,10 +2276,10 @@ async function openChecklistEditor(filename) {{
     nameEl.readOnly = true;
     bodyEl.value = data.content;
     if (data.source === 'builtin') {{
-      hintEl.textContent = 'Đây là checklist mặc định. Khi lưu, bản tuỳ chỉnh sẽ được ghi riêng vào custom_checklists/ (có thể khôi phục gốc bất cứ lúc nào).';
+      hintEl.textContent = 'Đây là checklist mặc định. Khi lưu, bản tuỳ chỉnh sẽ ghi riêng vào custom_checklists/ (có thể khôi phục gốc).';
       delBtn.classList.add('hidden');
     }} else if (data.source === 'overridden') {{
-      hintEl.textContent = 'Bạn đang sửa bản ghi đè của checklist mặc định trong custom_checklists/.';
+      hintEl.textContent = 'Bạn đang sửa bản ghi đè trong custom_checklists/.';
       delBtn.textContent = 'Khôi phục bản gốc';
       delBtn.classList.remove('hidden');
     }} else {{
@@ -1476,15 +2289,15 @@ async function openChecklistEditor(filename) {{
     }}
     document.getElementById('chk-modal').classList.remove('hidden');
   }} catch (e) {{
-    alert('Không mở được checklist: ' + e.message);
+    showToast('Không mở được checklist: ' + e.message, 'error');
   }}
 }}
 
 async function saveChecklistEditor() {{
   const filename = document.getElementById('chk-edit-name').value.trim();
   const content = document.getElementById('chk-edit-body').value;
-  if (!filename) {{ alert('Vui lòng nhập tên file checklist.'); return; }}
-  if (!content.trim()) {{ alert('Nội dung checklist không được để trống.'); return; }}
+  if (!filename) {{ showToast('Vui lòng nhập tên file checklist.', 'error'); return; }}
+  if (!content.trim()) {{ showToast('Nội dung checklist không được để trống.', 'error'); return; }}
   try {{
     const res = await api('/api/checklists', {{
       method: 'POST',
@@ -1496,9 +2309,11 @@ async function saveChecklistEditor() {{
     const savedChk = document.querySelector(`.chk-chk[data-filename="${{res.filename}}"]`);
     if (savedChk && EDITING_CHK_SOURCE === 'new') savedChk.checked = true;
     document.getElementById('chk-modal').classList.add('hidden');
+    updateScopeSummary();
     updateCliPreview();
+    showToast(`Đã lưu checklist: ${{res.filename}}`, 'ok');
   }} catch (e) {{
-    alert('Không lưu được checklist: ' + e.message);
+    showToast('Không lưu được checklist: ' + e.message, 'error');
   }}
 }}
 
@@ -1522,9 +2337,10 @@ async function deleteChecklist(filename, isRevert) {{
     if (APP_STATE) APP_STATE.checklists = res.items;
     renderChecklists(res.items, true);
     updateCliPreview();
+    showToast(isRevert ? `Đã khôi phục ${{filename}}` : `Đã xoá ${{filename}}`, 'ok');
     return true;
   }} catch (e) {{
-    alert('Không xoá được checklist: ' + e.message);
+    showToast('Không xoá được checklist: ' + e.message, 'error');
     return false;
   }}
 }}
@@ -1622,7 +2438,9 @@ function updateCliPreview() {{
 }}
 
 function copyCli() {{
-  navigator.clipboard.writeText(document.getElementById('cli-preview').textContent);
+  navigator.clipboard.writeText(document.getElementById('cli-preview').textContent)
+    .then(() => showToast('Đã copy lệnh CLI.', 'ok'))
+    .catch(() => showToast('Không thể copy tự động.', 'error'));
 }}
 
 async function loadPreset(name) {{
@@ -1646,9 +2464,11 @@ async function loadPreset(name) {{
         el.checked = set.has(el.value) || set.has('checklists/' + fn) || set.has('custom_checklists/' + fn);
       }});
     }}
+    updateScopeSummary();
     updateCliPreview();
+    showToast(`Đã nạp mẫu "${{name === 'full_matrix' ? 'Full Matrix' : 'Cơ bản'}}".`, 'ok');
   }} catch (e) {{
-    alert('Lỗi nạp mẫu: ' + e.message);
+    showToast('Lỗi nạp mẫu: ' + e.message, 'error');
   }}
 }}
 
@@ -1664,9 +2484,9 @@ async function saveConfig() {{
       headers: {{ 'Content-Type': 'application/json' }},
       body: JSON.stringify({{ filename, config: payload }})
     }});
-    alert('Đã lưu: ' + res.path);
+    showToast('Đã lưu cấu hình: ' + res.path, 'ok');
   }} catch (e) {{
-    alert('Lỗi lưu cấu hình: ' + e.message);
+    showToast('Lỗi lưu cấu hình: ' + e.message, 'error');
   }}
 }}
 
@@ -1674,7 +2494,7 @@ async function startRun() {{
   const payload = gatherPayload();
   try {{
     LOG_IDX = 0;
-    document.getElementById('log-box').textContent = '';
+    document.getElementById('log-box').textContent = 'Đang khởi chạy phiên kiểm thử...\\n';
     document.getElementById('btn-open-report').classList.add('hidden');
     document.getElementById('report-preview-card').classList.add('hidden');
     await api('/api/run', {{
@@ -1687,21 +2507,22 @@ async function startRun() {{
     POLL_TIMER = setInterval(pollJob, 1000);
     pollJob();
   }} catch (e) {{
-    alert('Không thể chạy: ' + e.message);
+    showToast('Không thể chạy: ' + e.message, 'error');
   }}
 }}
 
 async function stopRun() {{
   try {{
     await api('/api/stop', {{ method: 'POST' }});
+    showToast('Đang gửi yêu cầu dừng...', 'info');
   }} catch (e) {{
-    alert('Lỗi dừng: ' + e.message);
+    showToast('Lỗi dừng: ' + e.message, 'error');
   }}
 }}
 
 function setJobUi(status) {{
   const badge = document.getElementById('job-status');
-  badge.textContent = status.toUpperCase();
+  badge.textContent = STATUS_LABELS[status] || status.toUpperCase();
   badge.className = 'status-badge st-' + status;
   const running = status === 'running';
   document.getElementById('btn-run').disabled = running;
@@ -1723,8 +2544,10 @@ async function pollJob() {{
       POLL_TIMER = null;
       if (job.report_url) {{
         const a = document.getElementById('btn-open-report');
+        const a2 = document.getElementById('btn-open-report-2');
         a.href = job.report_url;
         a.classList.remove('hidden');
+        if (a2) a2.href = job.report_url;
         document.getElementById('report-frame').src = job.report_url;
         document.getElementById('report-preview-card').classList.remove('hidden');
       }}
@@ -1745,16 +2568,21 @@ async function loadHistory() {{
     }}
     wrap.innerHTML = data.items.map(it => `
       <div class="history-item">
-        <div>
-          <strong>${{it.folder}}</strong> · ${{it.package || '-'}}
-          <div style="color:var(--muted)">${{it.generated_at}} · ${{it.screens}} màn · ${{it.total_issues}} lỗi · ${{it.gate_passed ? 'PASS' : 'FAIL'}}</div>
+        <div class="history-info">
+          <div class="history-title" title="${{it.folder}} · ${{it.package || '-'}}">${{it.package || it.folder}}</div>
+          <div class="history-meta">
+            <span class="chk-tag ${{it.gate_passed ? 'pass' : 'fail'}}">${{it.gate_passed ? 'PASS' : 'FAIL'}}</span>
+            <span>${{it.screens}} màn</span>
+            <span>· ${{it.total_issues}} lỗi</span>
+            <span>· ${{it.generated_at}}</span>
+          </div>
         </div>
-        <a class="btn btn-sm" href="${{it.report_url}}" target="_blank" style="text-decoration:none;">Mở</a>
+        <a class="btn btn-xs" href="${{it.report_url}}" target="_blank">Mở</a>
       </div>`).join('');
   }} catch (e) {{}}
 }}
 
-// APK drag-and-drop upload
+// App package drag-and-drop upload
 const drop = document.getElementById('apk-drop');
 const fileInput = document.getElementById('apk-file');
 drop.addEventListener('click', () => fileInput.click());
@@ -1767,7 +2595,7 @@ drop.addEventListener('drop', e => {{
 fileInput.addEventListener('change', () => {{ if (fileInput.files[0]) uploadApk(fileInput.files[0]); }});
 
 async function uploadApk(file) {{
-  drop.textContent = 'Đang tải lên ' + file.name + '...';
+  drop.innerHTML = '<strong>Đang tải lên...</strong><small>' + file.name + '</small>';
   try {{
     const res = await fetch('/api/upload-apk', {{
       method: 'POST',
@@ -1782,34 +2610,40 @@ async function uploadApk(file) {{
       onPlatformChange();
     }}
     if (data.detected_package) document.getElementById('package').value = data.detected_package;
-    drop.textContent = `Đã chọn: ${{data.filename}} (${{(data.size_bytes / 1048576).toFixed(1)}} MB)`;
+    drop.innerHTML = `<strong>${{data.filename}}</strong><small>${{(data.size_bytes / 1048576).toFixed(1)}} MB · Đã tải lên</small>`;
+    showToast(`Đã nhận file ${{data.filename}}`, 'ok');
     updateCliPreview();
   }} catch (e) {{
-    drop.textContent = 'Lỗi upload: ' + e.message;
+    drop.innerHTML = '<strong>Lỗi upload</strong><small>' + e.message + '</small>';
+    showToast('Lỗi upload: ' + e.message, 'error');
   }}
 }}
 
 document.querySelectorAll('input,select,textarea').forEach(el => el.addEventListener('input', updateCliPreview));
 
 async function init() {{
-  const data = await api('/api/state');
-  APP_STATE = data;
-  if (data.env && data.env.wda_url) document.getElementById('wda_url').value = data.env.wda_url;
-  renderEnv(data.env);
-  renderDevices(data.devices);
-  renderProfiles(data.profiles);
-  renderChecklists(data.checklists);
-  document.getElementById('provider').value = data.env.detected_provider || 'gemini';
-  document.getElementById('mission').value = data.default_mission || '';
-  document.getElementById('forbidden_labels').value = (data.default_forbidden || []).join(', ');
-  onProviderChange();
-  onPlatformChange();
-  loadHistory();
-  if (data.job && data.job.status === 'running') {{
-    setJobUi('running');
-    POLL_TIMER = setInterval(pollJob, 1000);
+  try {{
+    const data = await api('/api/state');
+    APP_STATE = data;
+    if (data.env && data.env.wda_url) document.getElementById('wda_url').value = data.env.wda_url;
+    renderEnv(data.env);
+    renderDevices(data.devices);
+    renderProfiles(data.profiles);
+    renderChecklists(data.checklists);
+    document.getElementById('provider').value = data.env.detected_provider || 'gemini';
+    document.getElementById('mission').value = data.default_mission || '';
+    document.getElementById('forbidden_labels').value = (data.default_forbidden || []).join(', ');
+    onProviderChange();
+    onPlatformChange();
+    loadHistory();
+    if (data.job && data.job.status === 'running') {{
+      setJobUi('running');
+      POLL_TIMER = setInterval(pollJob, 1000);
+    }}
+    updateCliPreview();
+  }} catch (e) {{
+    showToast('Không tải được trạng thái: ' + e.message, 'error');
   }}
-  updateCliPreview();
 }}
 init();
 </script>
