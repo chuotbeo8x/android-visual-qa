@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -57,6 +57,9 @@ class DetectorConfig:
     check_suspicious_text: bool = True
     check_blank_screen: bool = True
     check_flutter_overflow_stripes: bool = True
+    check_contrast: bool = True
+    min_contrast_ratio: float = 3.0
+    ignore_regions: list[tuple[int, int, int, int]] = field(default_factory=list)
     baseline_diff_threshold: float = 0.02
 
     def to_dict(self) -> dict[str, Any]:
@@ -71,8 +74,69 @@ class DetectorConfig:
             "check_suspicious_text": self.check_suspicious_text,
             "check_blank_screen": self.check_blank_screen,
             "check_flutter_overflow_stripes": self.check_flutter_overflow_stripes,
+            "check_contrast": self.check_contrast,
+            "min_contrast_ratio": self.min_contrast_ratio,
+            "ignore_regions": [list(r) for r in self.ignore_regions],
             "baseline_diff_threshold": self.baseline_diff_threshold,
         }
+
+
+def parse_ignore_regions(raw: Any) -> list[tuple[int, int, int, int]]:
+    """Parse normalized [ymin, xmin, ymax, xmax] (0..1000) ignore regions."""
+    if not raw:
+        return []
+    items: list[Any]
+    if isinstance(raw, str):
+        items = [ln.strip() for ln in raw.replace(";", "\n").splitlines() if ln.strip()]
+    elif isinstance(raw, (list, tuple)):
+        items = list(raw)
+    else:
+        return []
+
+    regions: list[tuple[int, int, int, int]] = []
+    for item in items:
+        nums: list[int] = []
+        if isinstance(item, str):
+            parts = [p.strip() for p in item.replace(" ", ",").split(",") if p.strip()]
+            if len(parts) != 4:
+                continue
+            try:
+                nums = [int(float(p)) for p in parts]
+            except ValueError:
+                continue
+        elif isinstance(item, (list, tuple)) and len(item) == 4:
+            try:
+                nums = [int(float(p)) for p in item]
+            except (TypeError, ValueError):
+                continue
+        else:
+            continue
+        y1, x1, y2, x2 = [max(0, min(1000, n)) for n in nums]
+        if y2 > y1 and x2 > x1:
+            regions.append((y1, x1, y2, x2))
+    return regions
+
+
+def _srgb_channel_to_linear(c: int) -> float:
+    s = max(0.0, min(1.0, c / 255.0))
+    return s / 12.92 if s <= 0.03928 else ((s + 0.055) / 1.055) ** 2.4
+
+
+def wcag_contrast_ratio(rgb1: tuple[int, int, int], rgb2: tuple[int, int, int]) -> float:
+    """Compute exact W3C WCAG 2.2 contrast ratio between two RGB colors (1.0..21.0)."""
+    l1 = (
+        0.2126 * _srgb_channel_to_linear(rgb1[0])
+        + 0.7152 * _srgb_channel_to_linear(rgb1[1])
+        + 0.0722 * _srgb_channel_to_linear(rgb1[2])
+    )
+    l2 = (
+        0.2126 * _srgb_channel_to_linear(rgb2[0])
+        + 0.7152 * _srgb_channel_to_linear(rgb2[1])
+        + 0.0722 * _srgb_channel_to_linear(rgb2[2])
+    )
+    lighter = max(l1, l2)
+    darker = min(l1, l2)
+    return (lighter + 0.05) / (darker + 0.05)
 
 
 def _to_norm_bbox(
@@ -519,13 +583,179 @@ def detect_pixel_issues(
     return issues
 
 
+def detect_contrast_issues(
+    image_path: Path,
+    elements: list[UIElement],
+    screen_size: tuple[int, int],
+    cfg: DetectorConfig | None = None,
+) -> list[DetectedIssue]:
+    """Estimate foreground/background WCAG 2.2 contrast on visible text/button elements."""
+    cfg = cfg or DetectorConfig()
+    if not cfg.enabled or not cfg.check_contrast or not elements or not Path(image_path).exists():
+        return []
+    try:
+        from PIL import Image  # type: ignore[import-not-found]
+    except ImportError:
+        return []
+
+    issues: list[DetectedIssue] = []
+    min_ratio = max(1.5, float(cfg.min_contrast_ratio))
+    try:
+        with Image.open(image_path) as raw:
+            img = raw.convert("RGB")
+            iw, ih = img.size
+            checked = 0
+            for el in elements:
+                if checked >= 30 or len(issues) >= 8:
+                    break
+                label = (el.text or el.label or "").strip()
+                if not label:
+                    continue
+                short = (el.short_type or "").lower()
+                if not (el.clickable or "text" in short or "button" in short or "switch" in short):
+                    continue
+                x1, y1, x2, y2 = el.bounds
+                x1 = max(0, min(iw - 1, x1))
+                y1 = max(0, min(ih - 1, y1))
+                x2 = max(x1 + 1, min(iw, x2))
+                y2 = max(y1 + 1, min(ih, y2))
+                w = x2 - x1
+                h = y2 - y1
+                if w < 16 or h < 12 or w > iw * 0.95 or h > ih * 0.35:
+                    continue
+                checked += 1
+                crop = img.crop((x1, y1, x2, y2))
+                if crop.width > 80 or crop.height > 40:
+                    crop = crop.resize((min(80, crop.width), min(40, crop.height)), Image.Resampling.BILINEAR)
+                cw, ch = crop.size
+                px = crop.load()
+                assert px is not None
+                border_pixels: list[tuple[int, int, int]] = []
+                for bx in range(cw):
+                    border_pixels.append(px[bx, 0])
+                    border_pixels.append(px[bx, ch - 1])
+                for by in range(1, ch - 1):
+                    border_pixels.append(px[0, by])
+                    border_pixels.append(px[cw - 1, by])
+                if not border_pixels:
+                    continue
+                br = sorted(p[0] for p in border_pixels)[len(border_pixels) // 2]
+                bg = sorted(p[1] for p in border_pixels)[len(border_pixels) // 2]
+                bb = sorted(p[2] for p in border_pixels)[len(border_pixels) // 2]
+                bg_rgb = (br, bg, bb)
+
+                # Pick the pixel farthest in RGB distance from background as foreground text sample.
+                best_fg = bg_rgb
+                best_dist = 0
+                step_x = max(1, cw // 16)
+                step_y = max(1, ch // 10)
+                for sy in range(1, ch - 1, step_y):
+                    for sx in range(1, cw - 1, step_x):
+                        p = px[sx, sy]
+                        dist = abs(p[0] - br) + abs(p[1] - bg) + abs(p[2] - bb)
+                        if dist > best_dist:
+                            best_dist = dist
+                            best_fg = p
+
+                # Skip uniform/blank swatches where no distinct glyph pixels exist.
+                if best_dist < 18:
+                    continue
+
+                ratio = wcag_contrast_ratio(best_fg, bg_rgb)
+                if ratio < min_ratio:
+                    sev = "high" if ratio < 2.2 else "medium"
+                    issues.append(
+                        DetectedIssue(
+                            severity=sev,
+                            category="contrast",
+                            title=f"Độ tương phản thấp ({ratio:.2f}:1) ở '{label[:32]}'",
+                            description=(
+                                f"Chữ/icon màu rgb{best_fg} trên nền rgb{bg_rgb} chỉ đạt tỷ lệ tương phản "
+                                f"{ratio:.2f}:1 (ngưỡng WCAG tối thiểu {min_ratio:.1f}:1)."
+                            ),
+                            suggestion="Tăng độ đậm/sáng của chữ hoặc đổi màu nền để đạt chuẩn WCAG 2.2 AA (>= 4.5:1 chữ thường, >= 3.0:1 chữ lớn).",
+                            bbox=_to_norm_bbox(el.bounds, screen_size),
+                            source="static",
+                        )
+                    )
+    except Exception:
+        return []
+    return issues
+
+
+def compute_perceptual_ssim(
+    cur_rgb: Any,
+    base_rgb: Any,
+    mask_boxes_px: list[tuple[int, int, int, int]] | None = None,
+) -> float:
+    """Compute pure-Pillow 8x8 block grayscale SSIM (0.0..1.0), skipping masked regions."""
+    from PIL import Image  # type: ignore[import-not-found]
+
+    ow, oh = cur_rgb.size
+    max_dim = 256
+    scale = min(1.0, max_dim / max(1, ow, oh))
+    tw = max(8, int(round(ow * scale)))
+    th = max(8, int(round(oh * scale)))
+
+    g1 = cur_rgb.convert("L").resize((tw, th), Image.Resampling.BILINEAR)
+    g2 = base_rgb.convert("L").resize((tw, th), Image.Resampling.BILINEAR)
+    p1 = g1.load()
+    p2 = g2.load()
+    assert p1 is not None and p2 is not None
+
+    scaled_masks: list[tuple[int, int, int, int]] = []
+    for mx1, my1, mx2, my2 in mask_boxes_px or []:
+        scaled_masks.append(
+            (
+                int(mx1 * scale),
+                int(my1 * scale),
+                int(mx2 * scale),
+                int(my2 * scale),
+            )
+        )
+
+    c1 = (0.01 * 255.0) ** 2
+    c2 = (0.03 * 255.0) ** 2
+    block = 8
+    total = 0.0
+    count = 0
+
+    for by in range(0, th - block + 1, block):
+        for bx in range(0, tw - block + 1, block):
+            cx = bx + block // 2
+            cy = by + block // 2
+            if any(mx1 <= cx <= mx2 and my1 <= cy <= my2 for mx1, my1, mx2, my2 in scaled_masks):
+                continue
+            vals1: list[int] = []
+            vals2: list[int] = []
+            for dy in range(block):
+                for dx in range(block):
+                    vals1.append(p1[bx + dx, by + dy])
+                    vals2.append(p2[bx + dx, by + dy])
+            n = float(len(vals1))
+            mu1 = sum(vals1) / n
+            mu2 = sum(vals2) / n
+            var1 = sum((a - mu1) ** 2 for a in vals1) / n
+            var2 = sum((b - mu2) ** 2 for b in vals2) / n
+            cov = sum((a - mu1) * (b - mu2) for a, b in zip(vals1, vals2)) / n
+            num = (2.0 * mu1 * mu2 + c1) * (2.0 * cov + c2)
+            den = (mu1 * mu1 + mu2 * mu2 + c1) * (var1 + var2 + c2)
+            total += num / den if den > 0 else 1.0
+            count += 1
+
+    if count == 0:
+        return 1.0
+    return max(0.0, min(1.0, total / count))
+
+
 def compare_with_baseline(
     current_path: Path,
     baseline_path: Path,
     diff_dest: Path,
     threshold: float = 0.02,
+    ignore_regions: list[tuple[int, int, int, int]] | None = None,
 ) -> tuple[float, Path | None, DetectedIssue | None]:
-    """Compare current screenshot against baseline PNG and render a magenta diff image.
+    """Compare current screenshot against baseline PNG with optional dynamic masking and SSIM.
 
     Returns (diff_ratio, diff_image_path_or_none, detected_issue_or_none).
     """
@@ -543,11 +773,23 @@ def compare_with_baseline(
         if size_mismatch:
             base = base.resize(cur.size, Image.Resampling.BILINEAR)
 
-        diff = ImageChops.difference(cur, base)
         w, h = cur.size
-        total_pixels = max(1, w * h)
+        mask_boxes_px: list[tuple[int, int, int, int]] = []
+        for ry1, rx1, ry2, rx2 in ignore_regions or []:
+            px1 = max(0, min(w, int(round(rx1 * w / 1000.0))))
+            py1 = max(0, min(h, int(round(ry1 * h / 1000.0))))
+            px2 = max(px1, min(w, int(round(rx2 * w / 1000.0))))
+            py2 = max(py1, min(h, int(round(ry2 * h / 1000.0))))
+            if px2 > px1 and py2 > py1:
+                mask_boxes_px.append((px1, py1, px2, py2))
 
-        # Build a binary mask of pixels where any RGB channel differs by > 18.
+        diff = ImageChops.difference(cur, base)
+        if mask_boxes_px:
+            diff_draw = ImageDraw.Draw(diff)
+            for box in mask_boxes_px:
+                diff_draw.rectangle(box, fill=(0, 0, 0))
+
+        total_pixels = max(1, w * h)
         diff_data = (
             diff.get_flattened_data() if hasattr(diff, "get_flattened_data") else diff.getdata()
         )
@@ -571,6 +813,7 @@ def compare_with_baseline(
                     max_y = y
 
         diff_ratio = changed_count / float(total_pixels)
+        ssim = compute_perceptual_ssim(cur, base, mask_boxes_px=mask_boxes_px)
         diff_out: Path | None = None
         issue: DetectedIssue | None = None
 
@@ -582,13 +825,17 @@ def compare_with_baseline(
             magenta = Image.new("RGB", cur.size, (255, 0, 170))
             mask = Image.frombytes("L", cur.size, bytes(mask_vals))
             blended = Image.composite(magenta, dimmed, mask)
+            draw = ImageDraw.Draw(blended)
+            for box in mask_boxes_px:
+                draw.rectangle(box, outline=(148, 163, 184), width=max(2, min(w, h) // 300))
             if max_x >= min_x and max_y >= min_y:
-                draw = ImageDraw.Draw(blended)
                 draw.rectangle([min_x, min_y, max_x, max_y], outline=(255, 220, 0), width=max(2, min(w, h) // 250))
             blended.save(diff_dest, format="PNG")
             diff_out = diff_dest
 
-        if diff_ratio >= threshold or size_mismatch:
+        # Suppress minor subpixel/antialiasing false positives when perceptual SSIM is nearly identical.
+        suppressed_aa = (not size_mismatch) and (ssim >= 0.995)
+        if (diff_ratio >= threshold and not suppressed_aa) or size_mismatch:
             bbox = None
             if max_x >= min_x and max_y >= min_y:
                 bbox = (
@@ -599,13 +846,14 @@ def compare_with_baseline(
                 )
             sev = "high" if diff_ratio >= max(0.15, threshold * 3) else "medium"
             note = " (khác kích thước ảnh baseline)" if size_mismatch else ""
+            mask_note = f", đã che {len(mask_boxes_px)} vùng động" if mask_boxes_px else ""
             issue = DetectedIssue(
                 severity=sev,
                 category="regression",
                 title=f"Khác biệt {diff_ratio * 100:.1f}% so với ảnh baseline",
                 description=(
                     f"Phát hiện {changed_count}/{total_pixels} pixel thay đổi vượt ngưỡng "
-                    f"({threshold * 100:.1f}%){note}."
+                    f"({threshold * 100:.1f}%), SSIM={ssim:.3f}{mask_note}{note}."
                 ),
                 suggestion="Kiểm tra xem thay đổi giao diện này là chủ ý hay lỗi hồi quy (regression).",
                 bbox=bbox,

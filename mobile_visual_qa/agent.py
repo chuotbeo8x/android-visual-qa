@@ -51,18 +51,32 @@ STRATEGY_INSTRUCTIONS: dict[str, str] = {
     ),
 }
 
-EXPLORE_SYSTEM_PROMPT = """Bạn là AI điều hướng kiểm thử ứng dụng Android (Visual UI Explorer).
-Nhiệm vụ của bạn là đi qua các màn hình khác nhau của ứng dụng để thu thập ảnh chụp màn hình phục vụ kiểm tra lỗi giao diện (Visual QA).
+def build_explore_system_prompt(platform: str = "android") -> str:
+    plat = (platform or "android").strip().lower()
+    if plat == "web":
+        role = "Bạn là AI điều hướng kiểm thử ứng dụng Web / Responsive (Visual UI Explorer)."
+        hint = "4. Có danh sách phần tử DOM kèm ảnh đã đánh số (Set-of-Mark); ưu tiên chọn bằng `element_id` (hoặc `x_norm`, `y_norm` 0..1000 nếu cần)."
+        back_hint = "khi hết trang hoặc kẹt, dùng `back` hoặc trả về `done`."
+    elif plat == "ios":
+        role = "Bạn là AI điều hướng kiểm thử ứng dụng iOS (Visual UI Explorer)."
+        hint = "4. Có danh sách phần tử UI kèm ảnh đã đánh số (Set-of-Mark); ưu tiên chọn bằng `element_id` (hoặc `x_norm`, `y_norm` 0..1000 nếu cần)."
+        back_hint = "khi đã khám phá đủ các tab/màn chính hoặc bị kẹt, trả về action `done`."
+    else:
+        role = "Bạn là AI điều hướng kiểm thử ứng dụng Android (Visual UI Explorer)."
+        hint = "4. Nếu có danh sách phần tử UI kèm ảnh đã đánh số (Set-of-Mark), ưu tiên chọn bằng `element_id`. Nếu màn hình Flutter không có phần tử phù hợp, dùng `x_norm` và `y_norm` (0..1000)."
+        back_hint = "khi đã khám phá đủ các tab/màn chính hoặc bị kẹt không thể đi tiếp, trả về action `done`."
+    return f"""{role}
+Nhiệm vụ của bạn là đi qua các màn hình/trang khác nhau để thu thập ảnh chụp phục vụ kiểm tra lỗi giao diện (Visual QA).
 
 Quy tắc an toàn & chống lặp:
-1. Chỉ tương tác trong phạm vi ứng dụng mục tiêu. Nếu gặp màn đăng nhập Google / OTP / Captcha / thanh toán, hãy tìm nút 'Dùng thử', 'Xem mẫu', 'Bỏ qua' hoặc quay lại.
+1. Chỉ tương tác trong phạm vi ứng dụng/website mục tiêu. Nếu gặp màn đăng nhập / SSO / OTP / Captcha / thanh toán, hãy tìm nút 'Dùng thử', 'Xem mẫu', 'Bỏ qua' hoặc quay lại.
 2. KHÔNG bấm các nút nguy hiểm như Xoá tài khoản, Xoá dữ liệu, Đăng xuất, Gọi SOS, Thanh toán, Gửi tin nhắn thật.
 3. Ưu tiên khám phá các màn hình CHƯA TỪNG ĐI (xem lịch sử bước và chữ ký màn hình).
-4. Nếu có danh sách phần tử UI kèm ảnh đã đánh số (Set-of-Mark), ưu tiên chọn bằng `element_id`. Nếu màn hình Flutter không có phần tử phù hợp, dùng `x_norm` và `y_norm` (0..1000).
-5. Khi đã khám phá đủ các tab/màn chính hoặc bị kẹt không thể đi tiếp, trả về action `done`.
+{hint}
+5. {back_hint}
 
 CHỈ trả về đúng một JSON object hợp lệ (không thêm chữ ngoài JSON):
-{
+{{
   "screen_name": "Tên ngắn gọn của màn hiện tại (tiếng Việt)",
   "action": "tap | long_press | double_tap | input_text | scroll_down | scroll_up | scroll_left | scroll_right | hide_keyboard | enter | back | wait | done",
   "element_id": 3,
@@ -71,11 +85,14 @@ CHỈ trả về đúng một JSON object hợp lệ (không thêm chữ ngoài 
   "text": "",
   "reason": "Lý do ngắn gọn chọn hành động này",
   "scenario_updates": []
-}
+}}
 - `element_id` là số nguyên (tuỳ chọn, ưu tiên khi tap/long_press/double_tap/input_text).
 - `x_norm`, `y_norm` là tọa độ chuẩn hoá 0..1000 (chỉ cần khi không dùng `element_id`).
-- `scenario_updates` (chỉ cần khi chạy chiến lược `guided`): danh sách `{"scenario": "...", "status": "pass|fail|in_progress|blocked", "note": "..."}`.
+- `scenario_updates` (chỉ cần khi chạy chiến lược `guided`): danh sách `{{"scenario": "...", "status": "pass|fail|in_progress|blocked", "note": "..."}}`.
 """
+
+
+EXPLORE_SYSTEM_PROMPT = build_explore_system_prompt("android")
 
 
 @dataclass
@@ -90,6 +107,11 @@ class FlowStep:
     wait_sec: float = 1.2
     theme: str = "light"
     note: str = ""
+    target_label: str = ""
+    target_resource_id: str = ""
+    target_class: str = ""
+    x_norm: int | None = None
+    y_norm: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -103,6 +125,11 @@ class FlowStep:
             "wait_sec": self.wait_sec,
             "theme": self.theme,
             "note": self.note,
+            "target_label": self.target_label,
+            "target_resource_id": self.target_resource_id,
+            "target_class": self.target_class,
+            "x_norm": self.x_norm,
+            "y_norm": self.y_norm,
         }
 
     @classmethod
@@ -118,6 +145,11 @@ class FlowStep:
             wait_sec=float(data.get("wait_sec", 1.2)),
             theme=str(data.get("theme", "light")),
             note=str(data.get("note", "")),
+            target_label=str(data.get("target_label", "")),
+            target_resource_id=str(data.get("target_resource_id", "")),
+            target_class=str(data.get("target_class", "")),
+            x_norm=int(data["x_norm"]) if data.get("x_norm") is not None else None,
+            y_norm=int(data["y_norm"]) if data.get("y_norm") is not None else None,
         )
 
 
@@ -188,7 +220,65 @@ class ExplorationResult:
     perf: PerfSnapshot | None = None
     scenario_results: list[dict[str, str]] = field(default_factory=list)
     video_path: Path | None = None
+    trace_path: Path | None = None
     profiles_run: list[str] = field(default_factory=list)
+
+
+def resolve_self_healing_target(
+    fs: FlowStep,
+    elements: list[UIElement],
+    screen_size: tuple[int, int],
+) -> tuple[int | None, int | None, str]:
+    """Resolve tap/input target semantically across viewport changes.
+
+    Priority: exact resource_id -> exact label -> fuzzy substring label ->
+    normalized (x_norm, y_norm) -> raw (x, y).
+    """
+    sw = max(1, screen_size[0])
+    sh = max(1, screen_size[1])
+
+    def norm_dist(el: UIElement) -> float:
+        if fs.x_norm is None or fs.y_norm is None:
+            return 0.0
+        cx, cy = el.center
+        ex = cx * 1000.0 / sw
+        ey = cy * 1000.0 / sh
+        return (ex - fs.x_norm) ** 2 + (ey - fs.y_norm) ** 2
+
+    target_id = (fs.target_resource_id or "").strip().lower()
+    if target_id and elements:
+        matches = [el for el in elements if (el.resource_id or "").strip().lower() == target_id]
+        if matches:
+            best = min(matches, key=norm_dist)
+            return (*best.center, "healed_id")
+
+    target_lbl = (fs.target_label or "").strip().lower()
+    if target_lbl and elements:
+        exact = [el for el in elements if (el.label or el.text or el.content_desc or "").strip().lower() == target_lbl]
+        if exact:
+            best = min(exact, key=norm_dist)
+            return (*best.center, "healed_label")
+
+        if len(target_lbl) >= 3:
+            fuzzy = [
+                el
+                for el in elements
+                if (
+                    target_lbl in (el.label or el.text or el.content_desc or "").strip().lower()
+                    or (
+                        len((el.label or el.text or "").strip()) >= 3
+                        and (el.label or el.text or "").strip().lower() in target_lbl
+                    )
+                )
+            ]
+            if fuzzy:
+                best = min(fuzzy, key=norm_dist)
+                return (*best.center, "healed_fuzzy")
+
+    if fs.x_norm is not None and fs.y_norm is not None:
+        return (*_norm_to_px(fs.x_norm, fs.y_norm, sw, sh), "scaled_norm")
+
+    return (fs.x, fs.y, "raw_xy")
 
 
 def _find_permission_allow_element(elements: list[UIElement]) -> UIElement | None:
@@ -514,6 +604,9 @@ class ExplorationAgent:
         if action in ("tap", "long_press", "double_tap"):
             el_id = decision.get("element_id")
             target: UIElement | None = by_id.get(el_id) if isinstance(el_id, int) else None
+            t_label = ""
+            t_res_id = ""
+            t_class = ""
             if target is not None:
                 blocked = _matches_forbidden_label(target.label, self.config.forbidden_labels)
                 if blocked:
@@ -524,6 +617,9 @@ class ExplorationAgent:
                         "blocked_guardrail",
                     )
                 tx, ty = target.center
+                t_label = (target.label or target.text or target.content_desc or "").strip()[:120]
+                t_res_id = (target.resource_id or "").strip()[:120]
+                t_class = (target.short_type or "").strip()[:60]
                 label = target.label or f"#{el_id}"
                 desc = f'{action} #{el_id} "{label[:40]}" @({tx},{ty})'
             else:
@@ -534,6 +630,10 @@ class ExplorationAgent:
                     screen_size[1],
                 )
                 desc = f"{action} @({tx},{ty})"
+
+            sw, sh = max(1, screen_size[0]), max(1, screen_size[1])
+            xn = int(round(max(0.0, min(1000.0, tx * 1000.0 / sw))))
+            yn = int(round(max(0.0, min(1000.0, ty * 1000.0 / sh))))
 
             if action == "long_press":
                 if hasattr(self.adb, "long_press"):
@@ -559,6 +659,11 @@ class ExplorationAgent:
                     wait_sec=self.config.step_delay_sec,
                     theme=theme,
                     note=desc,
+                    target_label=t_label,
+                    target_resource_id=t_res_id,
+                    target_class=t_class,
+                    x_norm=xn,
+                    y_norm=yn,
                 ),
                 False,
                 "ok",
@@ -567,8 +672,15 @@ class ExplorationAgent:
         if action == "input_text":
             text = str(decision.get("text", ""))
             el_id = decision.get("element_id")
+            t_label = ""
+            t_res_id = ""
+            t_class = ""
             if isinstance(el_id, int) and el_id in by_id:
-                tx, ty = by_id[el_id].center
+                target_el = by_id[el_id]
+                tx, ty = target_el.center
+                t_label = (target_el.label or target_el.text or target_el.content_desc or "").strip()[:120]
+                t_res_id = (target_el.resource_id or "").strip()[:120]
+                t_class = (target_el.short_type or "").strip()[:60]
                 self.adb.tap(tx, ty)
                 self._sleep(0.3)
             elif decision.get("x_norm") is not None and decision.get("y_norm") is not None:
@@ -579,6 +691,8 @@ class ExplorationAgent:
                 self._sleep(0.3)
             else:
                 tx, ty = (None, None)
+            xn = int(round(max(0.0, min(1000.0, tx * 1000.0 / max(1, screen_size[0]))))) if tx is not None else None
+            yn = int(round(max(0.0, min(1000.0, ty * 1000.0 / max(1, screen_size[1]))))) if ty is not None else None
             if text:
                 self.adb.input_text(text)
             self._sleep(self.config.step_delay_sec)
@@ -593,6 +707,11 @@ class ExplorationAgent:
                     wait_sec=self.config.step_delay_sec,
                     theme=theme,
                     note=desc,
+                    target_label=t_label,
+                    target_resource_id=t_res_id,
+                    target_class=t_class,
+                    x_norm=xn,
+                    y_norm=yn,
                 ),
                 False,
                 "ok",
@@ -862,8 +981,9 @@ class ExplorationAgent:
                 )
                 image_for_vlm = som_path or shot_path
                 try:
+                    explore_sys_prompt = build_explore_system_prompt(self.config.platform)
                     vlm_resp = self.vlm.complete_vision_json(
-                        EXPLORE_SYSTEM_PROMPT,
+                        explore_sys_prompt,
                         prompt,
                         [image_for_vlm],
                     )
@@ -980,6 +1100,11 @@ class ExplorationAgent:
             result.logcat_path = logcat_path
             result.logcat_findings = findings
             result.video_path = self._stop_video_if_running(output_dir)
+            if restore_after and (
+                getattr(self.config, "web_trace", False)
+                or (self.config.platform == "web" and self.config.record_video)
+            ):
+                result.trace_path = self._safe_call("save_trace", output_dir / "trace.zip")
             result.unique_screens = len({(s.screen_signature, s.profile_name, s.theme) for s in result.steps})
             return result
         finally:
@@ -1017,6 +1142,8 @@ class ExplorationAgent:
             profile_name=profile.name,
             make_som=False,
         )
+        current_elements = elements
+        current_size = actual_size
         steps.append(
             StepRecord(
                 step_index=step_num,
@@ -1042,19 +1169,25 @@ class ExplorationAgent:
                 self._log("Đã dừng replay theo yêu cầu.")
                 break
             step_num += 1
-            if fs.action_type == "tap" and fs.x is not None and fs.y is not None:
-                self.adb.tap(fs.x, fs.y)
-            elif fs.action_type == "long_press" and fs.x is not None and fs.y is not None:
-                if hasattr(self.adb, "long_press"):
-                    self.adb.long_press(fs.x, fs.y)
-                else:
-                    self.adb.swipe(fs.x, fs.y, fs.x, fs.y, duration_ms=800)
-            elif fs.action_type == "double_tap" and fs.x is not None and fs.y is not None:
-                if hasattr(self.adb, "double_tap"):
-                    self.adb.double_tap(fs.x, fs.y)
-                else:
-                    self.adb.tap(fs.x, fs.y)
-                    self.adb.tap(fs.x, fs.y)
+            heal_note = ""
+            if fs.action_type in ("tap", "long_press", "double_tap"):
+                tx, ty, heal_mode = resolve_self_healing_target(fs, current_elements, current_size)
+                if tx is not None and ty is not None:
+                    if heal_mode != "raw_xy":
+                        heal_note = f" [{heal_mode}]"
+                    if fs.action_type == "tap":
+                        self.adb.tap(tx, ty)
+                    elif fs.action_type == "long_press":
+                        if hasattr(self.adb, "long_press"):
+                            self.adb.long_press(tx, ty)
+                        else:
+                            self.adb.swipe(tx, ty, tx, ty, duration_ms=800)
+                    else:
+                        if hasattr(self.adb, "double_tap"):
+                            self.adb.double_tap(tx, ty)
+                        else:
+                            self.adb.tap(tx, ty)
+                            self.adb.tap(tx, ty)
             elif (
                 fs.action_type == "scroll"
                 and fs.x is not None
@@ -1062,10 +1195,16 @@ class ExplorationAgent:
                 and fs.x2 is not None
                 and fs.y2 is not None
             ):
-                self.adb.swipe(fs.x, fs.y, fs.x2, fs.y2, duration_ms=350)
+                if fs.direction and hasattr(self.adb, "scroll"):
+                    self.adb.scroll(fs.direction, current_size[0], current_size[1])
+                else:
+                    self.adb.swipe(fs.x, fs.y, fs.x2, fs.y2, duration_ms=350)
             elif fs.action_type == "input_text":
-                if fs.x is not None and fs.y is not None:
-                    self.adb.tap(fs.x, fs.y)
+                tx, ty, heal_mode = resolve_self_healing_target(fs, current_elements, current_size)
+                if tx is not None and ty is not None:
+                    if heal_mode != "raw_xy":
+                        heal_note = f" [{heal_mode}]"
+                    self.adb.tap(tx, ty)
                     self._sleep(0.3)
                 if fs.text:
                     self.adb.input_text(fs.text)
@@ -1086,6 +1225,8 @@ class ExplorationAgent:
                 profile_name=profile.name,
                 make_som=False,
             )
+            current_elements = elements
+            current_size = actual_size
             steps.append(
                 StepRecord(
                     step_index=step_num,
@@ -1098,7 +1239,7 @@ class ExplorationAgent:
                     som_path=None,
                     elements_count=len(elements),
                     action=fs.action_type,
-                    reason=fs.note or flow_label,
+                    reason=(fs.note or flow_label) + heal_note,
                     status="ok",
                     raw_xml=raw_xml,
                     elements=elements,
@@ -1157,6 +1298,10 @@ class ExplorationAgent:
 
             if self.config.collect_perf:
                 result.perf = self._safe_call("get_perf_snapshot", self.config.package)
+            if getattr(self.config, "web_trace", False) or (
+                self.config.platform == "web" and self.config.record_video
+            ):
+                result.trace_path = self._safe_call("save_trace", output_dir / "trace.zip")
             result.unique_screens = len({(s.screen_signature, s.profile_name, s.theme) for s in result.steps})
             return result
         finally:
@@ -1258,6 +1403,10 @@ class ExplorationAgent:
 
             if self.config.collect_perf:
                 result.perf = self._safe_call("get_perf_snapshot", self.config.package)
+            if getattr(self.config, "web_trace", False) or (
+                self.config.platform == "web" and self.config.record_video
+            ):
+                result.trace_path = self._safe_call("save_trace", output_dir / "trace.zip")
             logcat_path, findings = self._collect_logcat(output_dir)
             result.logcat_path = logcat_path
             result.logcat_findings = findings

@@ -38,20 +38,21 @@ from .config import (
     RunConfig,
     TestProfile,
     VlmConfig,
+    default_mission_for_platform,
     detect_provider,
     parse_profile_spec,
     resolve_checklist_path,
     resolve_custom_checklists_dir,
     resolve_writable_root,
 )
-from .detectors import DetectorConfig
+from .detectors import DetectorConfig, parse_ignore_regions
 from .emulator import EmulatorManager, check_kvm_status, find_emulator_binary
 from .figma import resolve_figma_token
 from .ios import IosClient, check_wda_status, detect_bundle_id_from_app, list_ios_devices
 from .reporter import write_reports
 from .visual_qa import VisualQaAnalyzer, evaluate_quality_gate, resolve_figma_pairs
 from .vlm import create_vlm_client
-from .web import WebClient, check_web_env, normalize_web_url
+from .web import WebClient, WebLoginManager, check_web_env, normalize_web_url
 
 _SAFE_APK_RE = re.compile(r"^[A-Za-z0-9._-]+\.apk$", re.IGNORECASE)
 _SAFE_APP_RE = re.compile(r"^[A-Za-z0-9._-]+\.(?:apk|ipa)$", re.IGNORECASE)
@@ -396,10 +397,16 @@ def _build_run_config_from_payload(
         deep_links = [str(s).strip() for s in dl_raw if str(s).strip()]
 
     det_payload = payload.get("detectors") or {}
+    raw_ignore_regions = payload.get("ignore_regions")
+    if raw_ignore_regions is None:
+        raw_ignore_regions = det_payload.get("ignore_regions") or []
     detectors = DetectorConfig(
         enabled=bool(det_payload.get("enabled", True)),
         min_touch_dp=float(det_payload.get("min_touch_dp", 44.0)),
         overlap_ratio_threshold=float(det_payload.get("overlap_ratio_threshold", 0.35)),
+        check_contrast=bool(det_payload.get("check_contrast", True)),
+        min_contrast_ratio=float(det_payload.get("min_contrast_ratio", 3.0)),
+        ignore_regions=parse_ignore_regions(raw_ignore_regions),
         baseline_diff_threshold=float(
             payload.get("threshold") or det_payload.get("baseline_diff_threshold", 0.02)
         ),
@@ -425,6 +432,19 @@ def _build_run_config_from_payload(
     if platform == "web" and norm_web_url and pkg_str == DEFAULT_PACKAGE:
         pkg_str = urllib.parse.urlparse(norm_web_url).netloc or norm_web_url
     storage_state_raw = str(payload.get("web_storage_state") or "").strip()
+    ignore_file_raw = str(payload.get("ignore_file") or "").strip()
+
+    def _split_list(val: Any) -> list[str]:
+        if not val:
+            return []
+        if isinstance(val, str):
+            return [t.strip() for t in val.replace("\n", ",").split(",") if t.strip()]
+        return [str(t).strip() for t in val if str(t).strip()]
+
+    mask_selectors = _split_list(payload.get("mask_selectors"))
+    expect_texts = _split_list(payload.get("expect_texts"))
+    forbid_texts = _split_list(payload.get("forbid_texts"))
+    mission_val = str(payload.get("mission") or "").strip() or default_mission_for_platform(platform)
 
     cfg = RunConfig(
         apk_path=Path(apk_str) if apk_str else None,
@@ -438,10 +458,15 @@ def _build_run_config_from_payload(
         web_headless=bool(payload.get("web_headless", True)),
         web_storage_state=Path(storage_state_raw) if storage_state_raw else None,
         web_full_page=bool(payload.get("web_full_page", False)),
+        web_trace=bool(payload.get("web_trace", False)),
+        mask_selectors=mask_selectors,
+        ignore_file=Path(ignore_file_raw) if ignore_file_raw else None,
+        expect_texts=expect_texts,
+        forbid_texts=forbid_texts,
         output_dir=run_output_dir,
         max_steps=max(1, min(100, int(payload.get("max_steps") or 15))),
         step_delay_sec=max(0.2, float(payload.get("step_delay_sec") or 1.2)),
-        mission=str(payload.get("mission") or DEFAULT_MISSION).strip() or DEFAULT_MISSION,
+        mission=mission_val,
         checklist_path=checklist_paths[0],
         checklist_paths=checklist_paths,
         extra_checklist_rules=str(payload.get("extra_checklist_rules") or "").strip(),
@@ -661,6 +686,8 @@ class JobManager:
                             headless=config.web_headless,
                             storage_state=config.web_storage_state,
                             full_page=config.web_full_page,
+                            mask_selectors=config.mask_selectors,
+                            trace_enabled=bool(config.web_trace or config.record_video),
                         )
                         self.append_log(f"Mở trình duyệt Playwright ({config.web_browser}) tại {config.web_url}...")
                     elif config.platform == "ios":
@@ -1630,15 +1657,26 @@ def _render_ui_html(csrf_token: str, ui_platform: str = "android") -> str:
             </div>
           </div>
           <details class="adv">
-            <summary>Tuỳ chọn trình duyệt nâng cao <span class="hint-inline">(Đăng nhập / Full page)</span></summary>
+            <summary>Tuỳ chọn trình duyệt nâng cao <span class="hint-inline">(Đăng nhập / Mask / Trace / Full page)</span></summary>
             <div class="adv-body">
               <div class="field">
                 <label for="web_storage_state">File <code>storage_state.json</code> <span class="hint-inline">(cookie/session đăng nhập, tuỳ chọn)</span></label>
-                <input type="text" id="web_storage_state" placeholder="path/to/storage_state.json">
+                <input type="text" id="web_storage_state" placeholder="path/to/storage_state.json" oninput="updateCliPreview()">
+                <div class="btn-row" style="margin-top:8px;">
+                  <button type="button" class="btn btn-sm" id="btn-web-login-start" onclick="startWebLogin()">Mở trình duyệt đăng nhập</button>
+                  <button type="button" class="btn btn-sm btn-primary hidden" id="btn-web-login-save" onclick="saveWebLogin()">Lưu phiên (storage_state.json)</button>
+                  <button type="button" class="btn btn-sm hidden" id="btn-web-login-cancel" onclick="cancelWebLogin()">Huỷ</button>
+                  <span id="web-login-status" class="hint-inline"></span>
+                </div>
+              </div>
+              <div class="field">
+                <label for="mask_selectors">Che vùng động khi chụp <span class="hint-inline">(CSS selectors cách nhau dấu phẩy)</span></label>
+                <input type="text" id="mask_selectors" placeholder=".ad-banner, .live-clock, [data-dynamic]" oninput="updateCliPreview()">
               </div>
               <div class="chip-grid">
-                <label class="chk-chip"><input type="checkbox" id="web_show_browser"> Hiển thị cửa sổ trình duyệt</label>
-                <label class="chk-chip"><input type="checkbox" id="web_full_page"> Chụp ảnh toàn trang (full page)</label>
+                <label class="chk-chip"><input type="checkbox" id="web_show_browser" onchange="updateCliPreview()"> Hiển thị cửa sổ trình duyệt</label>
+                <label class="chk-chip"><input type="checkbox" id="web_full_page" onchange="updateCliPreview()"> Chụp ảnh toàn trang (full page)</label>
+                <label class="chk-chip"><input type="checkbox" id="web_trace" onchange="updateCliPreview()"> Ghi Playwright Trace (trace.zip)</label>
               </div>
             </div>
           </details>
@@ -1853,6 +1891,27 @@ def _render_ui_html(csrf_token: str, ui_platform: str = "android") -> str:
 
               <div class="adv-group-title">An toàn &amp; Tuỳ chọn thiết bị</div>
               <div class="field"><label for="forbidden_labels">Nhãn cấm bấm (Guardrail, cách nhau dấu phẩy)</label><input type="text" id="forbidden_labels" placeholder="xoá tài khoản, đăng xuất, sos, thanh toán"></div>
+              <div class="adv-group-title">Chống báo nhầm &amp; Khẳng định (Assertions)</div>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="ignore_regions">Vùng bỏ qua khi diff <span class="hint-inline">(ymin,xmin,ymax,xmax; ...)</span></label>
+                  <input type="text" id="ignore_regions" placeholder="0,0,60,1000; 940,0,1000,1000" oninput="updateCliPreview()">
+                </div>
+                <div class="field">
+                  <label for="ignore_file">File lỗi đã biết <span class="hint-inline">(JSON ignore rules)</span></label>
+                  <input type="text" id="ignore_file" placeholder=".vqa-ignore.json" oninput="updateCliPreview()">
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="expect_texts">Chuỗi bắt buộc xuất hiện <span class="hint-inline">(cách nhau dấu phẩy)</span></label>
+                  <input type="text" id="expect_texts" placeholder="Trang chủ, Đăng nhập" oninput="updateCliPreview()">
+                </div>
+                <div class="field">
+                  <label for="forbid_texts">Chuỗi cấm xuất hiện <span class="hint-inline">(cách nhau dấu phẩy)</span></label>
+                  <input type="text" id="forbid_texts" placeholder="500 Internal Error, undefined" oninput="updateCliPreview()">
+                </div>
+              </div>
               <div class="chip-grid">
                 <label class="chk-chip"><input type="checkbox" id="keep_awake" checked> Giữ sáng màn hình</label>
                 <label class="chk-chip"><input type="checkbox" id="disable_animations" checked> Tắt animation</label>
@@ -2355,10 +2414,12 @@ function onProviderChange() {{
 function renderProfiles(profiles) {{
   const grid = document.getElementById('profile-grid');
   const isWeb = activePlatform() === 'web';
-  const webSet = new Set(['web-desktop', 'web-desktop-dark', 'web-tablet', 'web-mobile', 'web-mobile-dark', 'offline']);
+  const webOrder = ['web-desktop', 'web-desktop-dark', 'web-tablet', 'web-mobile', 'web-mobile-dark', 'offline'];
   const webDefaults = new Set(['web-desktop', 'web-mobile', 'web-desktop-dark']);
   const mobileDefaults = new Set(['light', 'dark', 'large-font']);
-  const items = Object.values(profiles).filter(p => isWeb ? webSet.has(p.name) : !p.name.startsWith('web-'));
+  const items = isWeb
+    ? webOrder.map(name => profiles[name]).filter(Boolean)
+    : Object.values(profiles).filter(p => !p.name.startsWith('web-'));
   const defaults = isWeb ? webDefaults : mobileDefaults;
   grid.innerHTML = items.map(p => `
     <label class="chk-chip" title="${{p.description}}">
@@ -2504,6 +2565,12 @@ function gatherPayload() {{
   const webStorageState = (document.getElementById('web_storage_state')?.value || '').trim();
   const webShowBrowser = Boolean(document.getElementById('web_show_browser')?.checked);
   const webFullPage = Boolean(document.getElementById('web_full_page')?.checked);
+  const webTrace = Boolean(document.getElementById('web_trace')?.checked);
+  const maskSelectors = (document.getElementById('mask_selectors')?.value || '').trim();
+  const ignoreRegions = (document.getElementById('ignore_regions')?.value || '').trim();
+  const ignoreFile = (document.getElementById('ignore_file')?.value || '').trim();
+  const expectTexts = (document.getElementById('expect_texts')?.value || '').trim();
+  const forbidTexts = (document.getElementById('forbid_texts')?.value || '').trim();
   return {{
     mode: CURRENT_MODE,
     platform: plat,
@@ -2513,6 +2580,12 @@ function gatherPayload() {{
     web_headless: !webShowBrowser,
     web_storage_state: webStorageState,
     web_full_page: webFullPage,
+    web_trace: webTrace,
+    mask_selectors: maskSelectors,
+    ignore_regions: ignoreRegions,
+    ignore_file: ignoreFile,
+    expect_texts: expectTexts,
+    forbid_texts: forbidTexts,
     wm_size: plat === 'web' ? webViewport : '',
     serial: document.getElementById('serial').value.trim(),
     avd: document.getElementById('avd').value.trim(),
@@ -2555,6 +2628,67 @@ function gatherPayload() {{
   }};
 }}
 
+function setWebLoginUi(active, text = '') {{
+  const startBtn = document.getElementById('btn-web-login-start');
+  const saveBtn = document.getElementById('btn-web-login-save');
+  const cancelBtn = document.getElementById('btn-web-login-cancel');
+  const statusEl = document.getElementById('web-login-status');
+  if (startBtn) startBtn.classList.toggle('hidden', active);
+  if (saveBtn) saveBtn.classList.toggle('hidden', !active);
+  if (cancelBtn) cancelBtn.classList.toggle('hidden', !active);
+  if (statusEl) statusEl.textContent = text;
+}}
+
+async function startWebLogin() {{
+  const url = (document.getElementById('web_url')?.value || '').trim();
+  const browser = document.getElementById('web_browser')?.value || 'auto';
+  if (!url) {{ showToast('Vui lòng nhập URL trang web trước khi mở trình duyệt đăng nhập.', 'error'); return; }}
+  setWebLoginUi(false, 'Đang mở trình duyệt...');
+  try {{
+    const res = await api('/api/web/login-start', {{
+      method: 'POST',
+      headers: {{ 'Content-Type': 'application/json' }},
+      body: JSON.stringify({{ url, browser }})
+    }});
+    setWebLoginUi(true, `Đã mở ${{res.browser || 'trình duyệt'}} — đăng nhập xong rồi bấm Lưu phiên.`);
+    showToast('Đã mở cửa sổ trình duyệt để đăng nhập.', 'ok');
+  }} catch (e) {{
+    setWebLoginUi(false, '');
+    showToast('Không mở được trình duyệt đăng nhập: ' + e.message, 'error');
+  }}
+}}
+
+async function saveWebLogin() {{
+  try {{
+    const res = await api('/api/web/login-save', {{
+      method: 'POST',
+      headers: {{ 'Content-Type': 'application/json' }},
+      body: JSON.stringify({{}})
+    }});
+    const el = document.getElementById('web_storage_state');
+    if (el && res.path) el.value = res.path;
+    setWebLoginUi(false, 'Đã lưu phiên đăng nhập.');
+    updateCliPreview();
+    showToast('Đã lưu storage_state.json: ' + (res.path || ''), 'ok');
+  }} catch (e) {{
+    showToast('Không lưu được phiên đăng nhập: ' + e.message, 'error');
+  }}
+}}
+
+async function cancelWebLogin() {{
+  try {{
+    await api('/api/web/login-cancel', {{
+      method: 'POST',
+      headers: {{ 'Content-Type': 'application/json' }},
+      body: JSON.stringify({{}})
+    }});
+    setWebLoginUi(false, 'Đã huỷ phiên đăng nhập.');
+  }} catch (e) {{
+    setWebLoginUi(false, '');
+    showToast('Lỗi huỷ phiên: ' + e.message, 'error');
+  }}
+}}
+
 function updateCliPreview() {{
   const p = gatherPayload();
   const parts = ['python -m mobile_visual_qa', p.mode];
@@ -2565,7 +2699,9 @@ function updateCliPreview() {{
       if (p.web_browser && p.web_browser !== 'auto') parts.push('--browser', p.web_browser);
       if (!p.web_headless) parts.push('--show-browser');
       if (p.web_full_page) parts.push('--full-page');
+      if (p.web_trace) parts.push('--web-trace');
       if (p.web_storage_state) parts.push('--storage-state', `"${{p.web_storage_state}}"`);
+      if (p.mask_selectors) p.mask_selectors.split(',').map(s => s.trim()).filter(Boolean).forEach(s => parts.push('--mask-selector', `"${{s}}"`));
     }} else if (p.platform === 'ios') {{
       parts.push('--platform', 'ios');
       if (p.wda_url) parts.push('--wda-url', p.wda_url);
@@ -2602,6 +2738,10 @@ function updateCliPreview() {{
   if (p.extra_checklist_rules) {{
     p.extra_checklist_rules.split(/\\r?\\n/).map(s => s.trim()).filter(Boolean).forEach(r => parts.push('--extra-rule', `"${{r}}"`));
   }}
+  if (p.ignore_regions) p.ignore_regions.split(/[;\\n]/).map(s => s.trim()).filter(Boolean).forEach(r => parts.push('--ignore-region', `"${{r}}"`));
+  if (p.ignore_file) parts.push('--ignore-file', `"${{p.ignore_file}}"`);
+  if (p.expect_texts) p.expect_texts.split(',').map(s => s.trim()).filter(Boolean).forEach(t => parts.push('--expect-text', `"${{t}}"`));
+  if (p.forbid_texts) p.forbid_texts.split(',').map(s => s.trim()).filter(Boolean).forEach(t => parts.push('--forbid-text', `"${{t}}"`));
   if (p.fail_on && p.fail_on !== 'none') parts.push('--fail-on', p.fail_on);
   if (!p.detectors.enabled) parts.push('--no-static-checks');
   document.getElementById('cli-preview').textContent = parts.join(' ');
@@ -2845,6 +2985,7 @@ class WebUiServer:
             self.base_output_dir,
             custom_checklists_dir=self.custom_checklists_dir,
         )
+        self.web_login = WebLoginManager()
 
         handler_cls = self._make_handler()
         try:
@@ -3200,6 +3341,35 @@ class WebUiServer:
                         self._send_json({"error": "Không tìm thấy checklist."}, status=404)
                         return
 
+                    if path == "/api/web/login-start":
+                        body = self._read_json_body()
+                        url = str(body.get("url") or "").strip()
+                        browser = str(body.get("browser") or "auto").strip().lower() or "auto"
+                        raw_fn = str(body.get("filename") or "storage_state.json").strip() or "storage_state.json"
+                        safe_fn = Path(raw_fn.replace("\\", "/")).name
+                        if not safe_fn.lower().endswith(".json"):
+                            safe_fn += ".json"
+                        if not _SAFE_NAME_RE.match(safe_fn) or safe_fn.startswith("."):
+                            self._send_json({"error": "Tên file phiên đăng nhập không hợp lệ."}, status=400)
+                            return
+                        sess_dir = (outer.base_output_dir / "_sessions").resolve()
+                        sess_dir.mkdir(parents=True, exist_ok=True)
+                        save_path = (sess_dir / safe_fn).resolve()
+                        save_path.relative_to(sess_dir)
+                        info = outer.web_login.start(url, browser=browser, save_path=save_path)
+                        self._send_json(info)
+                        return
+
+                    if path == "/api/web/login-save":
+                        saved = outer.web_login.save()
+                        self._send_json({"path": str(saved), "active": False})
+                        return
+
+                    if path == "/api/web/login-cancel":
+                        outer.web_login.cancel()
+                        self._send_json({"active": False})
+                        return
+
                     if path == "/api/run":
                         payload = self._read_json_body()
                         job_id, out_dir = outer.jobs.start_job(payload)
@@ -3212,7 +3382,7 @@ class WebUiServer:
                         return
 
                     self._send_json({"error": "Not found"}, status=404)
-                except (ValueError, RuntimeError, json.JSONDecodeError) as exc:
+                except (ValueError, RuntimeError, json.JSONDecodeError, AdbError) as exc:
                     self._send_json({"error": str(exc)}, status=400)
 
         return Handler
@@ -3226,6 +3396,10 @@ class WebUiServer:
         self.httpd.serve_forever()
 
     def shutdown(self) -> None:
+        try:
+            self.web_login.cancel()
+        except Exception:
+            pass
         try:
             self.httpd.shutdown()
         finally:

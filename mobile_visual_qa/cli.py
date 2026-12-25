@@ -33,19 +33,20 @@ from .config import (
     RunConfig,
     TestProfile,
     VlmConfig,
+    default_mission_for_platform,
     detect_provider,
     load_config_file,
     parse_profile_spec,
     resolve_custom_checklists_dir,
 )
-from .detectors import DetectorConfig
+from .detectors import DetectorConfig, parse_ignore_regions
 from .emulator import EmulatorManager, check_kvm_status, find_emulator_binary
 from .figma import FigmaError, resolve_figma_token
 from .ios import IosClient, check_wda_status, list_ios_devices
 from .reporter import write_reports
 from .visual_qa import VisualQaAnalyzer, evaluate_quality_gate, resolve_figma_pairs
 from .vlm import VlmError, create_vlm_client
-from .web import WebClient, check_web_env, normalize_web_url
+from .web import WebClient, capture_web_storage_state, check_web_env, normalize_web_url
 
 
 def configure_utf8_stdio() -> None:
@@ -152,6 +153,47 @@ def _add_device_args(parser: argparse.ArgumentParser) -> None:
         help="Chụp ảnh toàn trang (full page) khi test Web.",
     )
     parser.add_argument(
+        "--web-trace",
+        dest="web_trace",
+        action="store_true",
+        help="Ghi Playwright trace (trace.zip) để debug từng bước trên Trace Viewer.",
+    )
+    parser.add_argument(
+        "--mask-selector",
+        dest="mask_selectors",
+        action="append",
+        default=None,
+        help="CSS selector vùng động cần che khi chụp ảnh Web (lặp lại nhiều lần nếu muốn).",
+    )
+    parser.add_argument(
+        "--ignore-region",
+        dest="ignore_regions",
+        action="append",
+        default=None,
+        help="Vùng bỏ qua khi so sánh diff (dạng ymin,xmin,ymax,xmax trên thang 0..1000, vd 0,0,60,1000).",
+    )
+    parser.add_argument(
+        "--ignore-file",
+        dest="ignore_file",
+        type=Path,
+        default=None,
+        help="File JSON danh sách lỗi đã biết cần bỏ qua (mặc định .vqa-ignore.json nếu tồn tại).",
+    )
+    parser.add_argument(
+        "--expect-text",
+        dest="expect_texts",
+        action="append",
+        default=None,
+        help="Chuỗi bắt buộc phải xuất hiện ít nhất 1 lần trong phiên test (smoke assertion).",
+    )
+    parser.add_argument(
+        "--forbid-text",
+        dest="forbid_texts",
+        action="append",
+        default=None,
+        help="Chuỗi cấm xuất hiện trên bất kỳ màn hình nào (vd: 500 Internal Error, undefined).",
+    )
+    parser.add_argument(
         "--wda-url",
         default=None,
         help=f"URL WebDriverAgent cho iOS (mặc định {DEFAULT_WDA_URL}).",
@@ -223,6 +265,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("--package", default=None, help="Tên app hiển thị trên báo cáo.")
     p_audit.add_argument("--font-scale", type=float, default=None, help="Ghi chú font_scale nếu có.")
     p_audit.add_argument("--no-vlm", action="store_true", help="Chỉ chạy bộ dò static/pixel/diff, không gọi VLM.")
+    p_audit.add_argument("--ignore-file", dest="ignore_file", type=Path, default=None, help="File JSON danh sách lỗi bỏ qua.")
+    p_audit.add_argument("--ignore-region", dest="ignore_regions", action="append", default=None, help="Vùng bỏ qua khi diff.")
     _add_vlm_args(p_audit)
 
     # compare
@@ -232,6 +276,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_cmp.add_argument("--package", default=None, help="Tên app hiển thị trên báo cáo.")
     p_cmp.add_argument("--threshold", type=float, default=None, help="Ngưỡng khác biệt pixel (vd: 0.02 = 2%%).")
     p_cmp.add_argument("--no-vlm", action="store_true", help="Chỉ chạy pixel diff + bộ dò lỗi, không gọi VLM.")
+    p_cmp.add_argument("--ignore-file", dest="ignore_file", type=Path, default=None, help="File JSON danh sách lỗi bỏ qua.")
+    p_cmp.add_argument("--ignore-region", dest="ignore_regions", action="append", default=None, help="Vùng bỏ qua khi diff.")
     _add_vlm_args(p_cmp, include_baseline=False)
 
     # figma-compare
@@ -248,6 +294,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_fig.add_argument("--package", default=None, help="Tên app hiển thị trên báo cáo.")
     p_fig.add_argument("--no-vlm", action="store_true", help="Chỉ tạo ảnh Side-by-Side & dò pixel, không gọi VLM.")
     _add_vlm_args(p_fig, include_baseline=False)
+
+    # web-login
+    p_wlogin = sub.add_parser(
+        "web-login",
+        help="Mở trình duyệt có cửa sổ để đăng nhập thủ công (OTP/SSO/Captcha) và lưu storage_state.json.",
+    )
+    p_wlogin.add_argument("--url", required=True, help="URL trang đăng nhập.")
+    p_wlogin.add_argument("--output", type=Path, default=Path("storage_state.json"), help="File JSON lưu phiên đăng nhập.")
+    p_wlogin.add_argument("--browser", choices=WEB_BROWSER_CHOICES, default="auto", help="Trình duyệt mở đăng nhập.")
 
     # profiles
     sub.add_parser("profiles", help="Liệt kê các matrix profile và checklist có sẵn.")
@@ -326,6 +381,7 @@ def _build_config_from_args(args: argparse.Namespace) -> RunConfig:
     matrix_profiles = _parse_matrix(raw_matrix if raw_matrix is not None else file_cfg.get("matrix"))
 
     det_file = file_cfg.get("detectors") or {}
+    raw_ignore_regions = getattr(args, "ignore_regions", None) or det_file.get("ignore_regions") or []
     detectors = DetectorConfig(
         enabled=not getattr(args, "no_static_checks", False) and bool(det_file.get("enabled", True)),
         check_touch_targets=bool(det_file.get("check_touch_targets", True)),
@@ -337,6 +393,9 @@ def _build_config_from_args(args: argparse.Namespace) -> RunConfig:
         check_suspicious_text=bool(det_file.get("check_suspicious_text", True)),
         check_blank_screen=bool(det_file.get("check_blank_screen", True)),
         check_flutter_overflow_stripes=bool(det_file.get("check_flutter_overflow_stripes", True)),
+        check_contrast=bool(det_file.get("check_contrast", True)),
+        min_contrast_ratio=float(det_file.get("min_contrast_ratio", 3.0)),
+        ignore_regions=parse_ignore_regions(raw_ignore_regions),
         baseline_diff_threshold=float(
             getattr(args, "threshold", None)
             if getattr(args, "threshold", None) is not None
@@ -379,6 +438,22 @@ def _build_config_from_args(args: argparse.Namespace) -> RunConfig:
     if platform == "web" and norm_web_url and (not pkg_val or pkg_val == DEFAULT_PACKAGE):
         pkg_val = urllib.parse.urlparse(norm_web_url).netloc or norm_web_url
     web_storage = pick("web_storage_state", "web_storage_state", None)
+    ignore_file_val = pick("ignore_file", "ignore_file", None)
+    mask_selectors_val = [
+        str(s).strip()
+        for s in (getattr(args, "mask_selectors", None) or file_cfg.get("mask_selectors") or [])
+        if str(s).strip()
+    ]
+    expect_texts_val = [
+        str(s).strip()
+        for s in (getattr(args, "expect_texts", None) or file_cfg.get("expect_texts") or [])
+        if str(s).strip()
+    ]
+    forbid_texts_val = [
+        str(s).strip()
+        for s in (getattr(args, "forbid_texts", None) or file_cfg.get("forbid_texts") or [])
+        if str(s).strip()
+    ]
 
     return RunConfig(
         apk_path=Path(apk_val) if apk_val else None,
@@ -392,10 +467,15 @@ def _build_config_from_args(args: argparse.Namespace) -> RunConfig:
         web_headless=not bool(getattr(args, "show_browser", False)) and bool(file_cfg.get("web_headless", True)),
         web_storage_state=Path(web_storage) if web_storage else None,
         web_full_page=bool(getattr(args, "web_full_page", False) or file_cfg.get("web_full_page", False)),
+        web_trace=bool(getattr(args, "web_trace", False) or file_cfg.get("web_trace", False)),
+        mask_selectors=mask_selectors_val,
+        ignore_file=Path(ignore_file_val) if ignore_file_val else None,
+        expect_texts=expect_texts_val,
+        forbid_texts=forbid_texts_val,
         output_dir=Path(pick("output", "output_dir", "output/latest")),
         max_steps=int(pick("max_steps", "max_steps", 15)),
         step_delay_sec=float(pick("step_delay", "step_delay_sec", 1.2)),
-        mission=str(pick("mission", "mission", DEFAULT_MISSION)),
+        mission=str(pick("mission", "mission", default_mission_for_platform(platform))),
         checklist_path=checklist_paths[0],
         checklist_paths=checklist_paths,
         extra_checklist_rules=extra_rules,
@@ -590,6 +670,8 @@ def _run_with_optional_emulator(config: RunConfig, mode: str, flow_path: Path | 
                 headless=config.web_headless,
                 storage_state=config.web_storage_state,
                 full_page=config.web_full_page,
+                mask_selectors=config.mask_selectors,
+                trace_enabled=bool(config.web_trace or config.record_video),
             )
         elif config.platform == "ios":
             device_client = IosClient(udid=serial, wda_url=config.wda_url)
@@ -727,6 +809,13 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_profiles()
         if args.command == "init-config":
             return _cmd_init_config(args.output, args.preset)
+        if args.command == "web-login":
+            capture_web_storage_state(
+                args.url,
+                args.output,
+                browser=args.browser,
+            )
+            return 0
         if args.command == "ui":
             from .web_ui import serve_web_ui
 

@@ -71,6 +71,28 @@ DEFAULT_MISSION = (
     "Tránh bấm các nút nguy hiểm như xoá dữ liệu, xoá tài khoản, đăng xuất, gọi khẩn cấp hoặc gửi tin nhắn thật."
 )
 
+
+def default_mission_for_platform(platform: str = "android") -> str:
+    """Return a platform-appropriate default exploration mission."""
+    plat = (platform or "android").strip().lower()
+    if plat == "web":
+        return (
+            "Khám phá các trang/khu vực chính của website mục tiêu. "
+            "Nếu gặp màn hình đăng nhập, chỉ chọn 'Dùng thử' / 'Xem demo' / 'Bỏ qua' hoặc đóng popup cookie "
+            "(không tự đăng nhập OTP, SSO, Captcha hay thanh toán thật). "
+            "Sau đó duyệt qua thanh điều hướng, cuộn xem nội dung chính, mở thử 1–2 trang con hoặc biểu mẫu rồi quay lại. "
+            "Tránh bấm các nút nguy hiểm như xoá dữ liệu, xoá tài khoản, đăng xuất hoặc đặt hàng/thanh toán thật."
+        )
+    if plat == "ios":
+        return (
+            "Khám phá các màn hình chính của ứng dụng iOS mục tiêu. "
+            "Nếu gặp màn hình bắt đầu/đăng nhập, hãy chọn chế độ 'Dùng thử' / 'Xem mẫu' / 'Bỏ qua' "
+            "(không bấm Sign in with Apple/Google, OTP, Captcha hay thanh toán thật). "
+            "Sau đó lần lượt đi qua các tab/màn hình chính, mở thử 1–2 màn con hoặc biểu mẫu rồi quay lại. "
+            "Tránh bấm các nút nguy hiểm như xoá dữ liệu, xoá tài khoản, đăng xuất, gọi khẩn cấp hoặc gửi tin nhắn thật."
+        )
+    return DEFAULT_MISSION
+
 DEFAULT_MODELS: dict[str, str] = {
     "gemini": "gemini-2.5-flash",
     "claude": "claude-sonnet-4-5",
@@ -418,6 +440,11 @@ class RunConfig:
     web_headless: bool = True
     web_storage_state: Path | None = None
     web_full_page: bool = False
+    web_trace: bool = False
+    mask_selectors: list[str] = field(default_factory=list)
+    ignore_file: Path | None = None
+    expect_texts: list[str] = field(default_factory=list)
+    forbid_texts: list[str] = field(default_factory=list)
     output_dir: Path = field(default_factory=lambda: Path("output/latest"))
     max_steps: int = 15
     step_delay_sec: float = 1.2
@@ -467,6 +494,11 @@ class RunConfig:
             "web_headless": self.web_headless,
             "web_storage_state": str(self.web_storage_state) if self.web_storage_state else None,
             "web_full_page": self.web_full_page,
+            "web_trace": self.web_trace,
+            "mask_selectors": list(self.mask_selectors),
+            "ignore_file": str(self.ignore_file) if self.ignore_file else None,
+            "expect_texts": list(self.expect_texts),
+            "forbid_texts": list(self.forbid_texts),
             "output_dir": str(self.output_dir),
             "max_steps": self.max_steps,
             "step_delay_sec": self.step_delay_sec,

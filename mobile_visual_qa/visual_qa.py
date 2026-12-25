@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -9,8 +10,13 @@ from typing import Any
 from .adb import LogcatFinding
 from .agent import StepRecord
 from .annotator import draw_issue_annotations, get_image_size, normalize_bbox
-from .config import DEFAULT_CHECKLIST_PATH, RunConfig, resolve_checklist_path
-from .detectors import compare_with_baseline, detect_pixel_issues, detect_static_ui_issues
+from .config import DEFAULT_CHECKLIST_PATH, RunConfig, resolve_checklist_path, resolve_writable_root
+from .detectors import (
+    compare_with_baseline,
+    detect_contrast_issues,
+    detect_pixel_issues,
+    detect_static_ui_issues,
+)
 from .figma import (
     FigmaClient,
     FigmaError,
@@ -25,61 +31,83 @@ VALID_SEVERITIES = ("critical", "high", "medium", "low")
 SEVERITY_RANK: dict[str, int] = {"critical": 4, "high": 3, "medium": 2, "low": 1}
 FATAL_LOGCAT_KINDS = {"crash", "native_crash", "anr", "oom"}
 
-QA_SYSTEM_PROMPT = """Bạn là chuyên gia Visual QA cho ứng dụng di động Android/Flutter.
+
+def build_qa_system_prompt(platform: str = "android") -> str:
+    plat = (platform or "android").strip().lower()
+    if plat == "web":
+        target_label = "ứng dụng Web / Responsive"
+    elif plat == "ios":
+        target_label = "ứng dụng di động iOS"
+    else:
+        target_label = "ứng dụng di động Android/Flutter"
+    return f"""Bạn là chuyên gia Visual QA cho {target_label}.
 Hãy xem kỹ ảnh chụp màn hình và đối chiếu với checklist đính kèm để tìm các lỗi giao diện thực sự.
 Nếu được cung cấp 2 ảnh (ảnh 1 = baseline, ảnh 2 = bản hiện tại), hãy so sánh để phát hiện lỗi hồi quy giao diện (regression).
 
 Nguyên tắc:
-1. Chỉ báo lỗi rõ ràng nhìn thấy được trên ảnh (hoặc do logcat/detector ghi nhận). Tránh false positive với chủ ý thiết kế hợp lý.
+1. Chỉ báo lỗi rõ ràng nhìn thấy được trên ảnh (hoặc do log/detector ghi nhận). Tránh false positive với chủ ý thiết kế hợp lý.
 2. Trả về `bbox` theo định dạng `[ymin, xmin, ymax, xmax]` với giá trị nguyên trong khoảng `0..1000` (gốc (0,0) ở góc trên-trái, (1000,1000) ở góc dưới-phải).
 3. Nếu màn hình sạch không có lỗi đáng kể, trả về `"issues": []` và `"overall_status": "pass"`.
 
 CHỈ trả về đúng một JSON object hợp lệ (không thêm chữ ngoài JSON):
-{
+{{
   "screen_name": "Tên màn hình (tiếng Việt)",
   "overall_status": "pass | warning | fail",
   "screen_summary": "Nhận xét ngắn gọn 1-2 câu về bố cục và độ dễ đọc",
   "issues": [
-    {
+    {{
       "severity": "critical | high | medium | low",
-      "category": "overflow | truncation | overlap | alignment | spacing | contrast | dark_mode | icon_image | system_bar | design_rule | copy | crash | regression | blank_screen",
+      "category": "overflow | truncation | overlap | alignment | spacing | contrast | dark_mode | icon_image | system_bar | design_rule | copy | crash | regression | blank_screen | accessibility",
       "title": "Tiêu đề ngắn gọn lỗi",
       "description": "Mô tả cụ thể lỗi ở vị trí nào trên màn",
       "suggestion": "Gợi ý sửa ngắn gọn",
       "bbox": [100, 50, 200, 950]
-    }
+    }}
   ]
-}
+}}
 """
 
-FIGMA_QA_SYSTEM_PROMPT = """Bạn là Design QA Lead đối chiếu giao diện ứng dụng Android/Flutter với thiết kế gốc trên Figma.
+
+def build_figma_qa_system_prompt(platform: str = "android") -> str:
+    plat = (platform or "android").strip().lower()
+    if plat == "web":
+        target_label = "giao diện Web / Responsive"
+    elif plat == "ios":
+        target_label = "ứng dụng iOS"
+    else:
+        target_label = "ứng dụng Android/Flutter"
+    return f"""Bạn là chuyên gia Visual QA / Design QA Lead đối chiếu {target_label} với thiết kế gốc trên Figma.
 Ảnh 1 = Thiết kế gốc từ Figma.
-Ảnh 2 = Ảnh chụp thực tế từ ứng dụng (đã cắt status bar / navigation bar nếu có).
+Ảnh 2 = Ảnh chụp thực tế (đã cắt status bar / navigation bar nếu có).
 
 Nguyên tắc:
 1. BỎ QUA dữ liệu động (giờ, ngày, badge count, tên mẫu, avatar), chênh lệch render 1–2px và tỷ lệ khung máy.
 2. BẮT CHẶT sai màu sắc/bề mặt so với Figma & Design Tokens, thiếu/thừa thành phần UI, sai kiểu nút (filled/tonal/outlined), sai độ đậm/cỡ chữ, bo góc, khoảng cách/căn lề rõ rệt, cắt chữ `...` hoặc tràn/đè chữ.
-3. Mọi tọa độ `bbox` `[ymin, xmin, ymax, xmax]` (0..1000) PHẢI trỏ tới vị trí trên **Ảnh 2 (App thực tế)**.
+3. Mọi tọa độ `bbox` `[ymin, xmin, ymax, xmax]` (0..1000) PHẢI trỏ tới vị trí trên **Ảnh 2 (App/Web thực tế)**.
 4. Chấm điểm `fidelity_score` là số nguyên 0–100 (90–100 rất sát Figma, 75–89 lệch nhỏ, 50–74 lệch đáng kể, <50 vỡ/khác hẳn).
 
 CHỈ trả về đúng một JSON object hợp lệ (không thêm chữ ngoài JSON):
-{
+{{
   "screen_name": "Tên màn hình (tiếng Việt)",
   "overall_status": "pass | warning | fail",
   "fidelity_score": 88,
   "screen_summary": "Nhận xét ngắn gọn mức độ bám sát thiết kế Figma",
   "issues": [
-    {
+    {{
       "severity": "critical | high | medium | low",
       "category": "color | typography | spacing | alignment | missing_element | extra_element | button_style | radius | overflow | truncation | contrast | design_rule",
       "title": "Tiêu đề ngắn gọn điểm lệch",
-      "description": "So sánh cụ thể Figma vs App thực tế",
+      "description": "So sánh cụ thể Figma vs thực tế",
       "suggestion": "Gợi ý chỉnh sửa để khớp Figma",
       "bbox": [100, 50, 200, 950]
-    }
+    }}
   ]
-}
+}}
 """
+
+
+QA_SYSTEM_PROMPT = build_qa_system_prompt("android")
+FIGMA_QA_SYSTEM_PROMPT = build_figma_qa_system_prompt("android")
 
 
 @dataclass
@@ -124,6 +152,7 @@ class ScreenAuditResult:
     figma_path: Path | None = None
     side_by_side_path: Path | None = None
     fidelity_score: int | None = None
+    ignored_issues_count: int = 0
 
     def to_dict(self, base_dir: Path | None = None) -> dict[str, Any]:
         def rel(p: Path | None) -> str | None:
@@ -152,10 +181,93 @@ class ScreenAuditResult:
             "overall_status": self.overall_status,
             "screen_summary": self.screen_summary,
             "issues": [i.to_dict() for i in self.issues],
+            "ignored_issues_count": self.ignored_issues_count,
             "logcat_findings": [f.to_dict() for f in self.logcat_findings],
             "latency_ms": self.latency_ms,
             "error": self.error,
         }
+
+
+def load_ignore_rules(path: Path | None = None) -> list[dict[str, Any]]:
+    """Load known-issue suppression rules from explicit path or .vqa-ignore.json."""
+    target: Path | None = None
+    if path is not None:
+        cand = Path(path)
+        if cand.is_file():
+            target = cand
+    else:
+        auto = resolve_writable_root() / ".vqa-ignore.json"
+        if auto.is_file():
+            target = auto
+    if target is None:
+        return []
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    if isinstance(data, list):
+        return [r for r in data if isinstance(r, dict)]
+    if isinstance(data, dict) and isinstance(data.get("rules"), list):
+        return [r for r in data["rules"] if isinstance(r, dict)]
+    return []
+
+
+def filter_ignored_issues(
+    issues: list[VisualIssue],
+    *,
+    screen_name: str,
+    profile_name: str,
+    rules: list[dict[str, Any]],
+) -> tuple[list[VisualIssue], list[VisualIssue]]:
+    """Partition issues into (kept, ignored) according to known-issue rules."""
+    if not rules or not issues:
+        return (list(issues), [])
+    kept: list[VisualIssue] = []
+    ignored: list[VisualIssue] = []
+    s_low = (screen_name or "").lower()
+    p_low = (profile_name or "").lower()
+
+    for issue in issues:
+        t_low = (issue.title or "").lower()
+        c_low = (issue.category or "").lower()
+        src_low = (issue.source or "").lower()
+        sev_low = (issue.severity or "").lower()
+        matched = False
+        for rule in rules:
+            keys_checked = 0
+            ok = True
+            if rule.get("title_contains"):
+                keys_checked += 1
+                if str(rule["title_contains"]).lower() not in t_low:
+                    ok = False
+            if rule.get("category"):
+                keys_checked += 1
+                if str(rule["category"]).lower() != c_low:
+                    ok = False
+            if rule.get("source"):
+                keys_checked += 1
+                if str(rule["source"]).lower() != src_low:
+                    ok = False
+            if rule.get("severity"):
+                keys_checked += 1
+                if str(rule["severity"]).lower() != sev_low:
+                    ok = False
+            if rule.get("screen_contains"):
+                keys_checked += 1
+                if str(rule["screen_contains"]).lower() not in s_low:
+                    ok = False
+            if rule.get("profile"):
+                keys_checked += 1
+                if str(rule["profile"]).lower() != p_low:
+                    ok = False
+            if keys_checked > 0 and ok:
+                matched = True
+                break
+        if matched:
+            ignored.append(issue)
+        else:
+            kept.append(issue)
+    return (kept, ignored)
 
 
 def load_checklist(checklist_path: Path | None) -> str:
@@ -221,6 +333,9 @@ def _derive_status(explicit: str, issues: list[VisualIssue], logcat_findings: li
             "web_http_error",
             "web_broken_image",
             "web_horizontal_overflow",
+            "web_a11y_contrast",
+            "web_a11y_violation",
+            "web_cls_shift",
         )
         for f in logcat_findings
     ):
@@ -285,6 +400,7 @@ class VisualQaAnalyzer:
         if extra:
             text = f"{text}\n\n---\n\n## Quy tắc bổ sung riêng\n{extra}"
         self.checklist_text = text
+        self.ignore_rules = load_ignore_rules(getattr(config, "ignore_file", None))
         self.total_input_tokens = 0
         self.total_output_tokens = 0
 
@@ -345,7 +461,52 @@ class VisualQaAnalyzer:
                         )
                     )
 
-        # 3. Optional baseline visual regression diff
+            # 2b. Deterministic WCAG 2.2 contrast estimation on visible text/button elements
+            if elements and getattr(self.config.detectors, "check_contrast", True):
+                size_for_static = screen_size or (1080, 2400)
+                for ci in detect_contrast_issues(
+                    screenshot_path,
+                    elements,
+                    size_for_static,
+                    cfg=self.config.detectors,
+                ):
+                    det_issues.append(
+                        VisualIssue(
+                            severity=ci.severity,
+                            category=ci.category,
+                            title=ci.title,
+                            description=ci.description,
+                            suggestion=ci.suggestion,
+                            bbox=ci.bbox,
+                            source=ci.source,
+                        )
+                    )
+
+        # 2c. Deterministic functional text assertions (forbid_texts)
+        forbid_texts = list(getattr(self.config, "forbid_texts", None) or [])
+        if forbid_texts and (elements or raw_xml):
+            haystack = " ".join(
+                [(getattr(el, "label", "") or "") + " " + (getattr(el, "text", "") or "") for el in (elements or [])]
+            )
+            if raw_xml:
+                haystack = haystack + " " + raw_xml
+            low_hay = haystack.lower()
+            for term in forbid_texts:
+                t = str(term).strip()
+                if t and t.lower() in low_hay:
+                    det_issues.append(
+                        VisualIssue(
+                            severity="high",
+                            category="functional",
+                            title=f"Xuất hiện chữ bị cấm: '{t[:40]}'",
+                            description=f"Màn hình '{initial_name}' chứa chuỗi không được phép '{t}'.",
+                            suggestion="Kiểm tra dữ liệu hiển thị hoặc điều kiện ẩn/hiện nội dung này.",
+                            bbox=None,
+                            source="static",
+                        )
+                    )
+
+        # 3. Optional baseline visual regression diff (with dynamic masking + SSIM)
         baseline_path = baseline_override or _find_baseline_match(
             self.config.baseline_dir, screenshot_path, screen_id
         )
@@ -357,6 +518,7 @@ class VisualQaAnalyzer:
                 baseline_path,
                 diffs_dir / f"{screen_id}_diff.png",
                 threshold=self.config.detectors.baseline_diff_threshold,
+                ignore_regions=getattr(self.config.detectors, "ignore_regions", None),
             )
             diff_ratio = round(ratio, 4)
             diff_path = diff_out
@@ -401,7 +563,7 @@ class VisualQaAnalyzer:
                 for di in det_issues[:5]:
                     meta_lines.append(f"  * [{di.source}/{di.severity}] {di.title}")
             if logcat_findings:
-                meta_lines.append("- Cảnh báo logcat tại bước này:")
+                meta_lines.append("- Cảnh báo kỹ thuật/log tại bước này:")
                 for lf in logcat_findings[:5]:
                     meta_lines.append(f"  * [{lf.kind}] {lf.summary}")
 
@@ -413,8 +575,9 @@ class VisualQaAnalyzer:
             images = [baseline_path, screenshot_path] if baseline_path is not None else [screenshot_path]
             qa_model = self.config.vlm.qa_model or self.config.vlm.model
             try:
+                sys_prompt = build_qa_system_prompt(self.config.platform)
                 resp = self.vlm.complete_vision_json(
-                    QA_SYSTEM_PROMPT,
+                    sys_prompt,
                     user_prompt,
                     images,
                     model_override=qa_model,
@@ -443,6 +606,13 @@ class VisualQaAnalyzer:
             seen_titles.add(key)
             merged_issues.append(issue)
 
+        merged_issues, ignored_issues = filter_ignored_issues(
+            merged_issues,
+            screen_name=screen_name,
+            profile_name=profile_name,
+            rules=self.ignore_rules,
+        )
+
         status = _derive_status(explicit_status, merged_issues, logcat_findings)
 
         annotated_path: Path | None = None
@@ -468,6 +638,7 @@ class VisualQaAnalyzer:
             overall_status=status,
             screen_summary=summary,
             issues=merged_issues,
+            ignored_issues_count=len(ignored_issues),
             logcat_findings=list(logcat_findings),
             latency_ms=latency_ms,
             error=error_msg,
@@ -524,6 +695,40 @@ class VisualQaAnalyzer:
                     elements=step.elements,
                 )
             )
+
+        # Functional smoke assertion: verify every expect_text appeared on at least one captured screen.
+        expect_texts = list(getattr(self.config, "expect_texts", None) or [])
+        if expect_texts and results:
+            all_text = " ".join(
+                (
+                    " ".join(
+                        [(getattr(el, "label", "") or "") + " " + (getattr(el, "text", "") or "") for el in (st.elements or [])]
+                    )
+                    + " "
+                    + (st.raw_xml or "")
+                )
+                for st in unique_steps
+            ).lower()
+            added_missing = False
+            for exp in expect_texts:
+                term = str(exp).strip()
+                if term and term.lower() not in all_text:
+                    results[0].issues.append(
+                        VisualIssue(
+                            severity="high",
+                            category="functional",
+                            title=f"Thiếu nội dung bắt buộc: '{term[:40]}'",
+                            description=f"Không tìm thấy chuỗi bắt buộc '{term}' trên bất kỳ màn hình nào đã quét.",
+                            suggestion="Kiểm tra lại dữ liệu render hoặc luồng điều hướng tới màn chứa nội dung này.",
+                            bbox=None,
+                            source="static",
+                        )
+                    )
+                    added_missing = True
+            if added_missing:
+                results[0].overall_status = _derive_status(
+                    results[0].overall_status, results[0].issues, results[0].logcat_findings
+                )
         return results
 
     def audit_directory(self, screenshots_dir: Path) -> list[ScreenAuditResult]:
@@ -660,10 +865,11 @@ class VisualQaAnalyzer:
 
             if self.vlm is not None:
                 tokens_block = format_tokens_for_prompt(tokens)
+                app_label = "Web" if getattr(self.config, "platform", "android") == "web" else ("iOS" if getattr(self.config, "platform", "android") == "ios" else "Android")
                 prompt_parts = [
                     f"Màn hình đối chiếu: {screen_name} (theme: {theme})",
                     "Ảnh 1 = Thiết kế Figma gốc.",
-                    "Ảnh 2 = Ảnh chụp thực tế từ App Android (đã cắt thanh hệ thống trên/dưới nếu bật).",
+                    f"Ảnh 2 = Ảnh chụp thực tế từ {app_label} (đã cắt thanh hệ thống trên/dưới nếu bật).",
                 ]
                 if tokens_block:
                     prompt_parts.append("\n" + tokens_block)
@@ -672,7 +878,7 @@ class VisualQaAnalyzer:
                 qa_model = self.config.vlm.qa_model or self.config.vlm.model
                 try:
                     resp = self.vlm.complete_vision_json(
-                        FIGMA_QA_SYSTEM_PROMPT,
+                        build_figma_qa_system_prompt(getattr(self.config, "platform", "android")),
                         user_prompt,
                         [figma_path, app_for_compare],
                         model_override=qa_model,

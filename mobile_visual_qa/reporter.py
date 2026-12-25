@@ -64,12 +64,14 @@ def _compute_stats(
             counts[issue.severity] += 1
             source_counts[issue.source] += 1
     avg_fidelity = round(sum(scores) / len(scores), 1) if scores else None
+    ignored_total = sum(int(getattr(a, "ignored_issues_count", 0) or 0) for a in audits)
     return {
         "screens": len(audits),
         "screens_pass": sum(1 for a in audits if a.overall_status == "pass"),
         "screens_warning": sum(1 for a in audits if a.overall_status == "warning"),
         "screens_fail": sum(1 for a in audits if a.overall_status == "fail"),
         "total_issues": sum(counts.values()),
+        "ignored_issues": ignored_total,
         "critical": counts["critical"],
         "high": counts["high"],
         "medium": counts["medium"],
@@ -153,8 +155,11 @@ def _build_markdown(
     gate_message: str,
 ) -> str:
     gate_badge = "PASS" if gate_passed else "FAIL"
+    is_web = getattr(config, "platform", "android") == "web"
+    title_label = "Web AI Tester" if is_web else ("iOS AI Tester" if getattr(config, "platform", "android") == "ios" else "Mobile AI Tester")
+    diag_label = "Lỗi kỹ thuật Web (JS/Console/HTTP/WCAG/CLS)" if is_web else "Cảnh báo Logcat"
     lines: list[str] = [
-        "# Báo cáo Visual QA — Android AI Tester",
+        f"# Báo cáo Visual QA — {title_label}",
         "",
         f"- **Thời gian**: {generated_at}",
         f"- **Ứng dụng**: `{config.package}`",
@@ -174,16 +179,30 @@ def _build_markdown(
             lines.append(
                 f"- **Thiết bị**: {di.manufacturer} {di.model} · {di.os_label} {di.android_version}{sdk_part} · `{di.abi}` · `{di.density_dpi}dpi`"
             )
-        if exploration.perf and (
-            exploration.perf.pss_total_mb is not None or exploration.perf.janky_frames_pct is not None
-        ):
+        if exploration.perf:
             pf = exploration.perf
             parts = []
             if pf.pss_total_mb is not None:
                 parts.append(f"RAM PSS: `{pf.pss_total_mb} MB`")
             if pf.janky_frames_pct is not None:
                 parts.append(f"Janky frames: `{pf.janky_frames_pct}%`")
-            lines.append(f"- **Hiệu năng**: {' | '.join(parts)}")
+            if getattr(pf, "lcp_ms", None) is not None:
+                parts.append(f"LCP: `{pf.lcp_ms} ms`")
+            if getattr(pf, "cls_score", None) is not None:
+                parts.append(f"CLS: `{pf.cls_score}`")
+            if getattr(pf, "fcp_ms", None) is not None:
+                parts.append(f"FCP: `{pf.fcp_ms} ms`")
+            if getattr(pf, "ttfb_ms", None) is not None:
+                parts.append(f"TTFB: `{pf.ttfb_ms} ms`")
+            if getattr(pf, "js_heap_mb", None) is not None:
+                parts.append(f"JS Heap: `{pf.js_heap_mb} MB`")
+            if parts:
+                lines.append(f"- **Hiệu năng**: {' | '.join(parts)}")
+        trace_path = getattr(exploration, "trace_path", None)
+        if trace_path and Path(trace_path).exists():
+            lines.append(
+                f"- **Playwright Trace**: `{Path(trace_path).name}` (mở bằng `playwright show-trace {Path(trace_path).name}`)"
+            )
         lines.append(
             f"- **Số bước**: {len(exploration.steps)} | **Số màn duy nhất**: {exploration.unique_screens}"
         )
@@ -200,11 +219,13 @@ def _build_markdown(
             f"| Tổng lỗi UI | {stats['total_issues']} |",
             f"| Critical / High / Medium / Low | {stats['critical']} / {stats['high']} / {stats['medium']} / {stats['low']} |",
             f"| Nguồn lỗi (AI / Static / Pixel / Diff) | {stats['source_vlm']} / {stats['source_static']} / {stats['source_pixel']} / {stats['source_diff']} |",
-            f"| Cảnh báo Logcat | {stats['logcat_findings']} |",
+            f"| {diag_label} | {stats['logcat_findings']} |",
             "",
         ]
     )
 
+    if stats.get("ignored_issues"):
+        lines.insert(-1, f"| Lỗi đã bỏ qua (known issues) | {stats['ignored_issues']} |")
     if stats.get("avg_fidelity_score") is not None:
         lines.insert(-1, f"| Điểm khớp Figma trung bình | {stats['avg_fidelity_score']} / 100 |")
 
@@ -239,6 +260,8 @@ def _build_markdown(
                 lines.append(audit.screen_summary)
             if audit.baseline_diff_ratio is not None:
                 lines.append(f"- Khác biệt so với baseline: **{audit.baseline_diff_ratio * 100:.2f}%**")
+            if getattr(audit, "ignored_issues_count", 0):
+                lines.append(f"- Đã bỏ qua (known issues): **{audit.ignored_issues_count}** lỗi")
             if audit.error:
                 lines.append(f"> ⚠️ Lỗi VLM: {audit.error}")
             if sbs_rel:
@@ -286,7 +309,12 @@ def _build_markdown(
         lines.append("")
 
     if logcat_findings:
-        lines.extend(["## Lỗi Logcat (Crash / ANR / OOM / Flutter Overflow)", ""])
+        section_title = (
+            "## Lỗi kỹ thuật Web (JS / Console / HTTP / WCAG / CLS)"
+            if is_web
+            else "## Lỗi Logcat (Crash / ANR / OOM / Flutter Overflow)"
+        )
+        lines.extend([section_title, ""])
         for idx, finding in enumerate(logcat_findings, start=1):
             lines.append(f"### {idx}. [{finding.kind.upper()}] {finding.summary}")
             lines.append("```text")
@@ -399,12 +427,18 @@ def _build_html(
             if audit.fidelity_score is not None
             else ""
         )
+        ignored_n = int(getattr(audit, "ignored_issues_count", 0) or 0)
+        ignored_badge = (
+            f' · Bỏ qua: <strong>{ignored_n}</strong>'
+            if ignored_n > 0
+            else ""
+        )
         body_cls = "card-body sbs-layout" if sbs_rel else "card-body"
         cards_html.append(
             f'<section class="screen-card" data-severities="{esc(data_sev)}" data-profile="{esc(audit.profile_name)}">'
             f'<div class="card-header">'
             f'<div><h2>{esc(audit.screen_name)}</h2>'
-            f'<div class="card-meta">Bước {audit.step_index} · Profile: <strong>{esc(audit.profile_name)}</strong> · Theme: <strong>{esc(audit.theme)}</strong> · {len(audit.issues)} lỗi{diff_badge}{fidelity_badge}</div>'
+            f'<div class="card-meta">Bước {audit.step_index} · Profile: <strong>{esc(audit.profile_name)}</strong> · Theme: <strong>{esc(audit.theme)}</strong> · {len(audit.issues)} lỗi{diff_badge}{fidelity_badge}{ignored_badge}</div>'
             f"</div>"
             f'<span class="status-badge {badge_cls}">{esc(audit.overall_status.upper())}</span>'
             f"</div>"
@@ -416,6 +450,7 @@ def _build_html(
             f"</div></div></section>"
         )
 
+    is_web = getattr(config, "platform", "android") == "web"
     device_strip = ""
     if exploration is not None:
         strip_items: list[str] = []
@@ -425,10 +460,28 @@ def _build_html(
                 f"<span>Thiết bị: <strong>{esc(di.manufacturer)} {esc(di.model)}</strong> ({esc(di.os_label)} {esc(di.android_version)} · {esc(di.abi)} · {di.density_dpi}dpi)</span>"
             )
         if exploration.perf:
-            if exploration.perf.pss_total_mb is not None:
-                strip_items.append(f"<span>RAM PSS: <strong>{exploration.perf.pss_total_mb} MB</strong></span>")
-            if exploration.perf.janky_frames_pct is not None:
-                strip_items.append(f"<span>Janky frames: <strong>{exploration.perf.janky_frames_pct}%</strong></span>")
+            pf = exploration.perf
+            if pf.pss_total_mb is not None:
+                strip_items.append(f"<span>RAM PSS: <strong>{pf.pss_total_mb} MB</strong></span>")
+            if pf.janky_frames_pct is not None:
+                strip_items.append(f"<span>Janky frames: <strong>{pf.janky_frames_pct}%</strong></span>")
+            if getattr(pf, "lcp_ms", None) is not None:
+                strip_items.append(f"<span>LCP: <strong>{pf.lcp_ms} ms</strong></span>")
+            if getattr(pf, "cls_score", None) is not None:
+                cls_warn = " style='color:#dc2626'" if float(pf.cls_score) > 0.1 else ""
+                strip_items.append(f"<span>CLS: <strong{cls_warn}>{pf.cls_score}</strong></span>")
+            if getattr(pf, "fcp_ms", None) is not None:
+                strip_items.append(f"<span>FCP: <strong>{pf.fcp_ms} ms</strong></span>")
+            if getattr(pf, "ttfb_ms", None) is not None:
+                strip_items.append(f"<span>TTFB: <strong>{pf.ttfb_ms} ms</strong></span>")
+            if getattr(pf, "js_heap_mb", None) is not None:
+                strip_items.append(f"<span>JS Heap: <strong>{pf.js_heap_mb} MB</strong></span>")
+        trace_path = getattr(exploration, "trace_path", None)
+        if trace_path and Path(trace_path).exists():
+            tname = esc(Path(trace_path).name)
+            strip_items.append(
+                f'<span>Trace: <a href="{tname}" download title="Mở bằng: playwright show-trace {tname}"><strong>{tname}</strong></a></span>'
+            )
         if exploration.total_input_tokens or exploration.total_output_tokens:
             strip_items.append(
                 f"<span>Tokens: <strong>{exploration.total_input_tokens:,} in / {exploration.total_output_tokens:,} out</strong></span>"
@@ -493,8 +546,9 @@ def _build_html(
                 f"#{idx} {esc(lf.summary)}</summary>"
                 f"<pre>{esc(lf.snippet)}</pre></details>"
             )
+        diag_heading = f"Lỗi kỹ thuật Web ({len(logcat_findings)})" if is_web else f"Cảnh báo Logcat ({len(logcat_findings)})"
         logcat_html = (
-            f'<section class="panel"><h2>Cảnh báo Logcat ({len(logcat_findings)})</h2>'
+            f'<section class="panel"><h2>{diag_heading}</h2>'
             f'{"".join(blocks)}</section>'
         )
 
@@ -734,6 +788,11 @@ def write_reports(
                 "total_output_tokens": exploration.total_output_tokens,
                 "device_info": exploration.device_info.to_dict() if exploration.device_info else None,
                 "perf": exploration.perf.to_dict() if exploration.perf else None,
+                "trace_path": (
+                    Path(exploration.trace_path).name
+                    if getattr(exploration, "trace_path", None) and Path(exploration.trace_path).exists()
+                    else None
+                ),
                 "scenario_results": exploration.scenario_results,
                 "steps": [s.to_dict(output_dir) for s in exploration.steps],
             }
@@ -760,6 +819,8 @@ def write_reports(
         json.dumps(session_payload, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     written["session"] = session_path
+    if exploration is not None and getattr(exploration, "trace_path", None) and Path(exploration.trace_path).exists():
+        written["trace"] = Path(exploration.trace_path)
 
     if exploration is not None and exploration.flow_steps:
         flow_payload = {

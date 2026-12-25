@@ -77,12 +77,22 @@ class PerfSnapshot:
     pss_total_mb: float | None = None
     janky_frames_pct: float | None = None
     total_frames: int | None = None
+    lcp_ms: float | None = None
+    cls_score: float | None = None
+    fcp_ms: float | None = None
+    ttfb_ms: float | None = None
+    js_heap_mb: float | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
             "pss_total_mb": self.pss_total_mb,
             "janky_frames_pct": self.janky_frames_pct,
             "total_frames": self.total_frames,
+            "lcp_ms": self.lcp_ms,
+            "cls_score": self.cls_score,
+            "fcp_ms": self.fcp_ms,
+            "ttfb_ms": self.ttfb_ms,
+            "js_heap_mb": self.js_heap_mb,
         }
 
 
@@ -240,6 +250,21 @@ def parse_logcat_issues(logcat_text: str, package: str = "") -> list[LogcatFindi
 
         if "[WEB_HORIZONTAL_OVERFLOW]" in line:
             add_finding("web_horizontal_overflow", line.replace("[WEB_HORIZONTAL_OVERFLOW]", "").strip() or line, i, min(len(lines), i + 2))
+            i += 1
+            continue
+
+        if "[WEB_A11Y_CONTRAST]" in line:
+            add_finding("web_a11y_contrast", line.replace("[WEB_A11Y_CONTRAST]", "").strip() or line, i, min(len(lines), i + 2))
+            i += 1
+            continue
+
+        if "[WEB_A11Y_VIOLATION]" in line:
+            add_finding("web_a11y_violation", line.replace("[WEB_A11Y_VIOLATION]", "").strip() or line, i, min(len(lines), i + 2))
+            i += 1
+            continue
+
+        if "[WEB_CLS_SHIFT]" in line:
+            add_finding("web_cls_shift", line.replace("[WEB_CLS_SHIFT]", "").strip() or line, i, min(len(lines), i + 2))
             i += 1
             continue
 
