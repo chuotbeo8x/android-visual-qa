@@ -51,6 +51,7 @@ from .ios import IosClient, check_wda_status, detect_bundle_id_from_app, list_io
 from .reporter import write_reports
 from .visual_qa import VisualQaAnalyzer, evaluate_quality_gate, resolve_figma_pairs
 from .vlm import create_vlm_client
+from .web import WebClient, check_web_env, normalize_web_url
 
 _SAFE_APK_RE = re.compile(r"^[A-Za-z0-9._-]+\.apk$", re.IGNORECASE)
 _SAFE_APP_RE = re.compile(r"^[A-Za-z0-9._-]+\.(?:apk|ipa)$", re.IGNORECASE)
@@ -58,7 +59,7 @@ _SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _SAFE_CHECKLIST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.md$")
 _MAX_UPLOAD_BYTES = 500 * 1024 * 1024  # 500 MB
 _MAX_CHECKLIST_BYTES = 200 * 1024  # 200 KB
-UI_PLATFORM_CHOICES = ("android", "ios", "all")
+UI_PLATFORM_CHOICES = ("android", "ios", "web", "all")
 
 
 def detect_default_ui_platform() -> str:
@@ -110,6 +111,7 @@ def _collect_env_state(ui_platform: str = "android") -> dict[str, Any]:
         "xcrun_path": xcrun_path or "",
         "wda_url": wda_url,
         "wda_ok": wda_ok,
+        "web_env": check_web_env(),
         "api_keys": api_keys,
         "figma_token_env": bool(resolve_figma_token()),
         "detected_provider": detect_provider(),
@@ -409,11 +411,33 @@ def _build_run_config_from_payload(
     font_val = payload.get("font_scale")
     wm_size_val = str(payload.get("wm_size") or "").strip() or None
 
+    platform = str(payload.get("platform") or "android").strip().lower()
+    if platform not in ("android", "ios", "web"):
+        platform = "android"
+    wda_url = str(payload.get("wda_url") or "").strip()
+    raw_web_url = str(payload.get("web_url") or "").strip()
+    norm_web_url = ""
+    if platform == "web" and mode in ("run", "replay"):
+        norm_web_url = normalize_web_url(raw_web_url)
+    elif raw_web_url:
+        norm_web_url = normalize_web_url(raw_web_url)
+    pkg_str = str(payload.get("package") or DEFAULT_PACKAGE).strip() or DEFAULT_PACKAGE
+    if platform == "web" and norm_web_url and pkg_str == DEFAULT_PACKAGE:
+        pkg_str = urllib.parse.urlparse(norm_web_url).netloc or norm_web_url
+    storage_state_raw = str(payload.get("web_storage_state") or "").strip()
+
     cfg = RunConfig(
         apk_path=Path(apk_str) if apk_str else None,
-        package=str(payload.get("package") or DEFAULT_PACKAGE).strip() or DEFAULT_PACKAGE,
+        package=pkg_str,
         activity=str(payload.get("activity") or "").strip(),
         serial=str(payload.get("serial") or "").strip() or None,
+        platform=platform,
+        wda_url=wda_url,
+        web_url=norm_web_url,
+        web_browser=str(payload.get("web_browser") or "auto").strip().lower() or "auto",
+        web_headless=bool(payload.get("web_headless", True)),
+        web_storage_state=Path(storage_state_raw) if storage_state_raw else None,
+        web_full_page=bool(payload.get("web_full_page", False)),
         output_dir=run_output_dir,
         max_steps=max(1, min(100, int(payload.get("max_steps") or 15))),
         step_delay_sec=max(0.2, float(payload.get("step_delay_sec") or 1.2)),
@@ -628,38 +652,53 @@ class JobManager:
                 audits = analyzer.compare_with_figma(pairs, crop_top=crop_top, crop_bottom=crop_bottom)
             else:
                 def execute_device(serial: str | None):
-                    if config.platform == "ios":
-                        device_client: Any = IosClient(udid=serial, wda_url=config.wda_url)
+                    if config.platform == "web":
+                        if not config.web_url:
+                            raise ValueError("Chưa nhập URL trang web cần kiểm tra.")
+                        device_client: Any = WebClient(
+                            config.web_url,
+                            browser=config.web_browser,
+                            headless=config.web_headless,
+                            storage_state=config.web_storage_state,
+                            full_page=config.web_full_page,
+                        )
+                        self.append_log(f"Mở trình duyệt Playwright ({config.web_browser}) tại {config.web_url}...")
+                    elif config.platform == "ios":
+                        device_client = IosClient(udid=serial, wda_url=config.wda_url)
                         self.append_log(f"Kết nối thiết bị iOS qua WebDriverAgent ({device_client.wda_url})...")
                     else:
                         device_client = AdbClient(serial=serial)
-                    if config.apk_path and (not config.package or config.package == DEFAULT_PACKAGE):
-                        detected = device_client.detect_package_from_apk(config.apk_path)
-                        if detected:
-                            config.package = detected
-                            self.append_log(f"Tự nhận package/Bundle ID từ file app: {detected}")
-                    agent = ExplorationAgent(
-                        device_client,
-                        vlm,
-                        config,
-                        stop_event=stop_event,
-                        log_fn=self.append_log,
-                    )
-                    if mode == "replay":
-                        flow_raw = str(payload.get("flow_path") or "").strip()
-                        flow_path = Path(flow_raw)
-                        if not flow_raw or not flow_path.is_file():
-                            raise ValueError(f"Không tìm thấy file flow: {flow_raw}")
-                        exp = agent.run_replay(flow_path)
-                    elif config.matrix_profiles:
-                        names = ", ".join(p.name for p in config.matrix_profiles)
-                        self.append_log(f"Chạy matrix profiles: {names}")
-                        exp = agent.run_matrix()
-                    else:
-                        exp = agent.run_explore()
-                    return exp
+                    try:
+                        if config.apk_path and (not config.package or config.package == DEFAULT_PACKAGE):
+                            detected = device_client.detect_package_from_apk(config.apk_path)
+                            if detected:
+                                config.package = detected
+                                self.append_log(f"Tự nhận package/Bundle ID từ file app: {detected}")
+                        agent = ExplorationAgent(
+                            device_client,
+                            vlm,
+                            config,
+                            stop_event=stop_event,
+                            log_fn=self.append_log,
+                        )
+                        if mode == "replay":
+                            flow_raw = str(payload.get("flow_path") or "").strip()
+                            flow_path = Path(flow_raw)
+                            if not flow_raw or not flow_path.is_file():
+                                raise ValueError(f"Không tìm thấy file flow: {flow_raw}")
+                            exp = agent.run_replay(flow_path)
+                        elif config.matrix_profiles:
+                            names = ", ".join(p.name for p in config.matrix_profiles)
+                            self.append_log(f"Chạy matrix profiles: {names}")
+                            exp = agent.run_matrix()
+                        else:
+                            exp = agent.run_explore()
+                        return exp
+                    finally:
+                        if hasattr(device_client, "close"):
+                            device_client.close()
 
-                if config.platform != "ios" and config.emulator.avd_name:
+                if config.platform not in ("ios", "web") and config.emulator.avd_name:
                     self.append_log(f"Đang khởi động Android Emulator AVD '{config.emulator.avd_name}'...")
                     with EmulatorManager(config.emulator) as serial:
                         exploration = execute_device(serial)
@@ -668,9 +707,10 @@ class JobManager:
 
                 logcat_findings = exploration.logcat_findings
                 self.append_log(
-                    f"Hoàn tất thu thập {len(exploration.steps)} bước ({len(logcat_findings)} cảnh báo logcat). Đang chấm Visual QA..."
+                    f"Hoàn tất thu thập {len(exploration.steps)} bước ({len(logcat_findings)} cảnh báo kỹ thuật). Đang chấm Visual QA..."
                 )
-                density_dpi = exploration.device_info.density_dpi if exploration.device_info else 420
+                default_dpi = 160 if config.platform == "web" else (480 if config.platform == "ios" else 420)
+                density_dpi = exploration.device_info.density_dpi if exploration.device_info else default_dpi
                 analyzer = VisualQaAnalyzer(vlm, config)
                 audits = analyzer.audit_steps(
                     exploration.steps, exploration.screen_size, density_dpi=density_dpi
@@ -762,29 +802,37 @@ def _list_history(base_output_dir: Path) -> list[dict[str, Any]]:
 
 def _render_ui_html(csrf_token: str, ui_platform: str = "android") -> str:
     mode_plat = _normalize_ui_platform(ui_platform)
-    default_plat = "ios" if mode_plat == "ios" else "android"
+    default_plat = mode_plat if mode_plat in ("ios", "web") else "android"
     is_ios_init = default_plat == "ios"
+    is_web_init = default_plat == "web"
     if mode_plat == "ios":
-        page_title = "iOS Visual QA — Bảng điều khiển"
-        brand_title = "iOS Visual QA"
-        brand_sub = "Kiểm thử giao diện iPhone &amp; Simulator"
+        page_title = "iOS &amp; Web Visual QA — Bảng điều khiển"
+        brand_title = "iOS &amp; Web Visual QA"
+        brand_sub = "Kiểm thử giao diện iPhone, Simulator &amp; Web"
+    elif mode_plat == "web":
+        page_title = "Web Visual QA — Bảng điều khiển"
+        brand_title = "Web Visual QA"
+        brand_sub = "Kiểm thử giao diện Website &amp; Responsive (Playwright)"
     elif mode_plat == "all":
-        page_title = "Mobile Visual QA (Android &amp; iOS) — Bảng điều khiển"
-        brand_title = "Mobile Visual QA"
-        brand_sub = "Kiểm thử giao diện Android &amp; iOS"
+        page_title = "Mobile &amp; Web Visual QA — Bảng điều khiển"
+        brand_title = "Mobile &amp; Web Visual QA"
+        brand_sub = "Kiểm thử giao diện Android, iOS &amp; Web"
     else:
-        page_title = "Android Visual QA — Bảng điều khiển"
-        brand_title = "Android Visual QA"
-        brand_sub = "Kiểm thử giao diện điện thoại &amp; Emulator"
+        page_title = "Android &amp; Web Visual QA — Bảng điều khiển"
+        brand_title = "Android &amp; Web Visual QA"
+        brand_sub = "Kiểm thử giao diện Android &amp; Web"
 
-    plat_picker_cls = "" if mode_plat == "all" else " hidden"
+    plat_picker_cls = " hidden" if mode_plat == "web" else ""
     ios_only_cls = "" if is_ios_init else " hidden"
-    android_only_cls = " hidden" if is_ios_init else ""
-    dev_card_title = (
-        "Thiết bị iOS &amp; Ứng dụng"
-        if is_ios_init
-        else "Thiết bị Android &amp; Ứng dụng"
-    )
+    android_only_cls = " hidden" if (is_ios_init or is_web_init) else ""
+    web_only_cls = "" if is_web_init else " hidden"
+    dev_section_cls = " hidden" if is_web_init else ""
+    if is_web_init:
+        dev_card_title = "Trang web cần kiểm tra (Playwright)"
+    elif is_ios_init:
+        dev_card_title = "Thiết bị iOS &amp; Ứng dụng"
+    else:
+        dev_card_title = "Thiết bị Android &amp; Ứng dụng"
     serial_label = "UDID iOS (nếu nhiều máy)" if is_ios_init else "Serial ADB (nếu nhiều máy)"
     dev_adv_hint = "(UDID thủ công)" if is_ios_init else "(Serial thủ công / Emulator)"
     drop_html = (
@@ -810,9 +858,25 @@ def _render_ui_html(csrf_token: str, ui_platform: str = "android") -> str:
     pkg_label = "Bundle ID" if is_ios_init else "Package name"
     crop_top_init = "0.058" if is_ios_init else "0.045"
     crop_bot_init = "0.030" if is_ios_init else "0.035"
-    sel_android = "" if is_ios_init else " selected"
-    sel_ios = " selected" if is_ios_init else ""
-    plat_wda_row_cls = "" if (mode_plat == "all" or is_ios_init) else " hidden"
+    if mode_plat == "android":
+        platform_options_html = (
+            '<option value="android" selected>Android (USB / Emulator — ADB)</option>'
+            '<option value="web">Web (Trình duyệt — Playwright)</option>'
+        )
+    elif mode_plat == "ios":
+        platform_options_html = (
+            '<option value="ios" selected>iOS (iPhone / Simulator — WDA)</option>'
+            '<option value="web">Web (Trình duyệt — Playwright)</option>'
+        )
+    elif mode_plat == "web":
+        platform_options_html = '<option value="web" selected>Web (Trình duyệt — Playwright)</option>'
+    else:
+        platform_options_html = (
+            '<option value="android" selected>Android (USB / Emulator — ADB)</option>'
+            '<option value="ios">iOS (iPhone / Simulator — WDA)</option>'
+            '<option value="web">Web (Trình duyệt — Playwright)</option>'
+        )
+    refresh_btn_cls = " hidden" if is_web_init else ""
 
     return f"""<!DOCTYPE html>
 <html lang="vi">
@@ -1489,25 +1553,23 @@ def _render_ui_html(csrf_token: str, ui_platform: str = "android") -> str:
             <span class="step-num">1</span>
             <span id="device-card-title">{dev_card_title}</span>
           </h2>
-          <button type="button" class="btn btn-sm" id="btn-refresh-devices" onclick="refreshDevices()">
+          <button type="button" class="btn btn-sm{refresh_btn_cls}" id="btn-refresh-devices" onclick="refreshDevices()">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
             Quét lại
           </button>
         </div>
 
-        <div id="device-card">
-          <div class="grid-2{plat_wda_row_cls}" style="margin-bottom:10px;" id="plat-wda-row">
-            <div class="field{plat_picker_cls}" id="platform-picker-wrap" style="margin-bottom:0;">
-              <label for="platform">Nền tảng kiểm thử</label>
-              <select id="platform" onchange="onPlatformChange()">
-                <option value="android"{sel_android}>Android (USB / Emulator — ADB)</option>
-                <option value="ios"{sel_ios}>iOS (iPhone / Simulator — WDA)</option>
-              </select>
-            </div>
-            <div class="field{ios_only_cls}" id="wda-url-wrap" style="margin-bottom:0;">
-              <label for="wda_url">WebDriverAgent URL</label>
-              <input type="text" id="wda_url" value="http://127.0.0.1:8100" placeholder="http://127.0.0.1:8100">
-            </div>
+        <div class="field{plat_picker_cls}" id="platform-picker-wrap" style="margin-bottom:12px;">
+          <label for="platform">Mục tiêu kiểm thử</label>
+          <select id="platform" onchange="onPlatformChange()">
+            {platform_options_html}
+          </select>
+        </div>
+
+        <div id="device-card" class="{dev_section_cls.strip()}">
+          <div class="field{ios_only_cls}" id="wda-url-wrap">
+            <label for="wda_url">WebDriverAgent URL</label>
+            <input type="text" id="wda_url" value="http://127.0.0.1:8100" placeholder="http://127.0.0.1:8100">
           </div>
 
           <div id="ios-hint" class="info-banner{ios_only_cls}">
@@ -1537,7 +1599,52 @@ def _render_ui_html(csrf_token: str, ui_platform: str = "android") -> str:
           <hr class="section-divider">
         </div>
 
-        <div id="apk-section">
+        <div id="web-section" class="{web_only_cls.strip()}">
+          <div class="info-banner" id="web-env-hint">
+            Dùng <strong>Playwright</strong> điều khiển <strong>Google Chrome / Edge</strong> sẵn có trên máy — tự bắt lỗi JS console, HTTP 4xx/5xx, ảnh vỡ và tràn ngang responsive.
+          </div>
+          <div class="field">
+            <label for="web_url">URL trang web cần kiểm tra</label>
+            <input type="text" id="web_url" placeholder="https://example.com hoặc http://localhost:3000">
+          </div>
+          <div class="grid-2">
+            <div class="field" style="margin-bottom:0;">
+              <label for="web_browser">Trình duyệt</label>
+              <select id="web_browser">
+                <option value="auto" selected>Tự chọn (ưu tiên Chrome / Edge sẵn có)</option>
+                <option value="chrome">Google Chrome</option>
+                <option value="msedge">Microsoft Edge</option>
+                <option value="chromium">Chromium (Playwright)</option>
+                <option value="firefox">Firefox</option>
+                <option value="webkit">WebKit (Safari engine)</option>
+              </select>
+            </div>
+            <div class="field" style="margin-bottom:0;">
+              <label for="web_viewport">Khung hình mặc định</label>
+              <select id="web_viewport">
+                <option value="1440x900" selected>Desktop (1440×900)</option>
+                <option value="1280x800">Laptop (1280×800)</option>
+                <option value="768x1024">Tablet (768×1024)</option>
+                <option value="390x844">Mobile (390×844)</option>
+              </select>
+            </div>
+          </div>
+          <details class="adv">
+            <summary>Tuỳ chọn trình duyệt nâng cao <span class="hint-inline">(Đăng nhập / Full page)</span></summary>
+            <div class="adv-body">
+              <div class="field">
+                <label for="web_storage_state">File <code>storage_state.json</code> <span class="hint-inline">(cookie/session đăng nhập, tuỳ chọn)</span></label>
+                <input type="text" id="web_storage_state" placeholder="path/to/storage_state.json">
+              </div>
+              <div class="chip-grid">
+                <label class="chk-chip"><input type="checkbox" id="web_show_browser"> Hiển thị cửa sổ trình duyệt</label>
+                <label class="chk-chip"><input type="checkbox" id="web_full_page"> Chụp ảnh toàn trang (full page)</label>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <div id="apk-section" class="{dev_section_cls.strip()}">
           <div class="sub-label"><span>Chọn ứng dụng cần kiểm tra</span><span id="pkg-detect-status" class="hint-inline"></span></div>
           <div class="source-grid">
             <div class="source-box">
@@ -1917,15 +2024,20 @@ function updateScopeSummary() {{
 function updateStep1Title() {{
   const t = document.getElementById('device-card-title');
   const btn = document.getElementById('btn-refresh-devices');
-  const isIos = activePlatform() === 'ios';
+  const plat = activePlatform();
+  const isIos = plat === 'ios';
+  const isWeb = plat === 'web';
   const needDev = (CURRENT_MODE === 'run' || CURRENT_MODE === 'replay');
   if (!needDev) {{
     const map = {{
       'audit': 'Nguồn ảnh PNG cần kiểm tra',
       'compare': 'Chọn 2 thư mục ảnh để so sánh',
-      'figma-compare': 'Ảnh App & Thiết kế Figma'
+      'figma-compare': 'Ảnh App / Web & Thiết kế Figma'
     }};
     t.textContent = map[CURRENT_MODE] || 'Nguồn dữ liệu kiểm tra';
+    if (btn) btn.classList.add('hidden');
+  }} else if (isWeb) {{
+    t.textContent = 'Trang web cần kiểm tra (Playwright)';
     if (btn) btn.classList.add('hidden');
   }} else {{
     t.textContent = isIos ? 'Thiết bị iOS & Ứng dụng' : 'Thiết bị Android & Ứng dụng';
@@ -1943,8 +2055,12 @@ function setMode(mode) {{
   const desc = document.getElementById('mode-desc');
   if (desc) desc.textContent = MODE_DESCRIPTIONS[mode] || '';
   const needDev = (mode === 'run' || mode === 'replay');
-  document.getElementById('device-card').classList.toggle('hidden', !needDev);
-  document.getElementById('apk-section').classList.toggle('hidden', !needDev);
+  const isWeb = activePlatform() === 'web';
+  const platWrap = document.getElementById('platform-picker-wrap');
+  if (platWrap) platWrap.classList.toggle('hidden', !needDev || UI_PLATFORM === 'web');
+  document.getElementById('device-card').classList.toggle('hidden', !needDev || isWeb);
+  document.getElementById('apk-section').classList.toggle('hidden', !needDev || isWeb);
+  document.getElementById('web-section').classList.toggle('hidden', !needDev || !isWeb);
   document.getElementById('flow-section').classList.toggle('hidden', mode !== 'replay');
   document.getElementById('audit-section').classList.toggle('hidden', mode !== 'audit');
   document.getElementById('compare-section').classList.toggle('hidden', mode !== 'compare');
@@ -1982,6 +2098,23 @@ function renderEnv(env) {{
     if (env.xcrun_path) pills.push(`<span class="pill ok" title="Xcode CLI tools">Xcode OK</span>`);
     pills.push(`<span class="pill ${{env.wda_ok ? 'ok' : 'warn'}}" title="Trạng thái WebDriverAgent">WDA ${{env.wda_ok ? 'OK' : 'Tắt'}}</span>`);
   }}
+  const webEnv = env.web_env || {{}};
+  const browsers = webEnv.browsers || [];
+  const browserNames = browsers.map(b => b.name).join(', ');
+  if (webEnv.playwright_installed) {{
+    pills.push(`<span class="pill ok" title="Playwright sẵn sàng${{browserNames ? ' (' + browserNames + ')' : ''}}">Web OK</span>`);
+  }} else {{
+    pills.push(`<span class="pill warn" title="Cài thêm bằng: pip install playwright">Web thiếu Playwright</span>`);
+  }}
+  const webHint = document.getElementById('web-env-hint');
+  if (webHint) {{
+    if (webEnv.playwright_installed) {{
+      const bText = browserNames ? `Phát hiện trình duyệt: <strong>${{browserNames}}</strong>.` : 'Dùng Chromium của Playwright.';
+      webHint.innerHTML = `<strong>Web (Playwright) sẵn sàng.</strong> ${{bText}} Tự bắt lỗi JS console, HTTP 4xx/5xx, ảnh vỡ và tràn ngang responsive.`;
+    }} else {{
+      webHint.innerHTML = `<strong>Chưa cài Playwright.</strong> Chạy <code>pip install "mobile-visual-qa[web]"</code> để bật kiểm thử Web (tự dùng Chrome/Edge sẵn có trên máy).`;
+    }}
+  }}
   ['gemini', 'claude', 'openai'].forEach(p => {{
     if (env.api_keys[p]) pills.push(`<span class="pill ok" title="Đã cấu hình biến môi trường API key">${{p.toUpperCase()}}</span>`);
   }});
@@ -1994,7 +2127,9 @@ function renderEnv(env) {{
 }}
 
 function activePlatform() {{
-  return UI_PLATFORM === 'all' ? document.getElementById('platform').value : UI_PLATFORM;
+  const sel = document.getElementById('platform');
+  if (sel && sel.value) return sel.value;
+  return UI_PLATFORM === 'all' ? 'android' : UI_PLATFORM;
 }}
 
 function dropzonePlaceholderHtml(isIos) {{
@@ -2006,33 +2141,39 @@ function dropzonePlaceholderHtml(isIos) {{
 function onPlatformChange() {{
   const plat = activePlatform();
   const isIos = plat === 'ios';
-  document.getElementById('platform').value = plat;
-  document.getElementById('serial-label').textContent = isIos
-    ? 'UDID iOS (nếu nhiều máy)'
-    : 'Serial ADB (nếu nhiều máy)';
-  const advHint = document.getElementById('dev-adv-hint');
-  if (advHint) advHint.textContent = isIos ? '(UDID thủ công)' : '(Serial thủ công / Emulator)';
-  const platRow = document.getElementById('plat-wda-row');
-  if (platRow) platRow.classList.toggle('hidden', UI_PLATFORM !== 'all' && !isIos);
-  document.getElementById('wda-url-wrap').classList.toggle('hidden', !isIos);
-  document.getElementById('ios-hint').classList.toggle('hidden', !isIos);
-  document.getElementById('avd-wrap').classList.toggle('hidden', isIos);
-  document.getElementById('activity-wrap').classList.toggle('hidden', isIos);
-  document.getElementById('apk-file').setAttribute('accept', isIos ? '.ipa' : '.apk');
-  document.getElementById('file-panel-title').textContent = isIos ? 'Cài từ file .ipa' : 'Cài từ file .apk';
-  document.getElementById('app-path-label').textContent = isIos
-    ? 'Hoặc đường dẫn file .ipa / .app'
-    : 'Hoặc đường dẫn file .apk';
-  document.getElementById('apk_path').placeholder = isIos
-    ? 'path/to/MyApp.ipa hoặc MyApp.app'
-    : 'path/to/app.apk';
-  document.getElementById('pkg-label').textContent = isIos ? 'Bundle ID' : 'Package name';
-  document.getElementById('pkg-filter').placeholder = isIos
-    ? 'Gõ để lọc nhanh Bundle ID...'
-    : 'Gõ để lọc nhanh package (vd: shopee, bank...)';
-  if (!document.getElementById('apk_path').value.trim()) {{
-    document.getElementById('apk-drop').innerHTML = dropzonePlaceholderHtml(isIos);
+  const isWeb = plat === 'web';
+  const needDev = (CURRENT_MODE === 'run' || CURRENT_MODE === 'replay');
+  document.getElementById('device-card').classList.toggle('hidden', !needDev || isWeb);
+  document.getElementById('apk-section').classList.toggle('hidden', !needDev || isWeb);
+  document.getElementById('web-section').classList.toggle('hidden', !needDev || !isWeb);
+
+  if (!isWeb) {{
+    document.getElementById('serial-label').textContent = isIos
+      ? 'UDID iOS (nếu nhiều máy)'
+      : 'Serial ADB (nếu nhiều máy)';
+    const advHint = document.getElementById('dev-adv-hint');
+    if (advHint) advHint.textContent = isIos ? '(UDID thủ công)' : '(Serial thủ công / Emulator)';
+    document.getElementById('wda-url-wrap').classList.toggle('hidden', !isIos);
+    document.getElementById('ios-hint').classList.toggle('hidden', !isIos);
+    document.getElementById('avd-wrap').classList.toggle('hidden', isIos);
+    document.getElementById('activity-wrap').classList.toggle('hidden', isIos);
+    document.getElementById('apk-file').setAttribute('accept', isIos ? '.ipa' : '.apk');
+    document.getElementById('file-panel-title').textContent = isIos ? 'Cài từ file .ipa' : 'Cài từ file .apk';
+    document.getElementById('app-path-label').textContent = isIos
+      ? 'Hoặc đường dẫn file .ipa / .app'
+      : 'Hoặc đường dẫn file .apk';
+    document.getElementById('apk_path').placeholder = isIos
+      ? 'path/to/MyApp.ipa hoặc MyApp.app'
+      : 'path/to/app.apk';
+    document.getElementById('pkg-label').textContent = isIos ? 'Bundle ID' : 'Package name';
+    document.getElementById('pkg-filter').placeholder = isIos
+      ? 'Gõ để lọc nhanh Bundle ID...'
+      : 'Gõ để lọc nhanh package (vd: shopee, bank...)';
+    if (!document.getElementById('apk_path').value.trim()) {{
+      document.getElementById('apk-drop').innerHTML = dropzonePlaceholderHtml(isIos);
+    }}
   }}
+  if (APP_STATE && APP_STATE.profiles) renderProfiles(APP_STATE.profiles);
   updateStep1Title();
   updateCliPreview();
 }}
@@ -2213,8 +2354,13 @@ function onProviderChange() {{
 
 function renderProfiles(profiles) {{
   const grid = document.getElementById('profile-grid');
-  const defaults = new Set(['light', 'dark', 'large-font']);
-  grid.innerHTML = Object.values(profiles).map(p => `
+  const isWeb = activePlatform() === 'web';
+  const webSet = new Set(['web-desktop', 'web-desktop-dark', 'web-tablet', 'web-mobile', 'web-mobile-dark', 'offline']);
+  const webDefaults = new Set(['web-desktop', 'web-mobile', 'web-desktop-dark']);
+  const mobileDefaults = new Set(['light', 'dark', 'large-font']);
+  const items = Object.values(profiles).filter(p => isWeb ? webSet.has(p.name) : !p.name.startsWith('web-'));
+  const defaults = isWeb ? webDefaults : mobileDefaults;
+  grid.innerHTML = items.map(p => `
     <label class="chk-chip" title="${{p.description}}">
       <input type="checkbox" class="prof-chk" value="${{p.name}}" ${{defaults.has(p.name) ? 'checked' : ''}} onchange="updateScopeSummary();updateCliPreview()">
       <span><strong>${{p.name}}</strong></span>
@@ -2230,8 +2376,11 @@ function renderChecklists(checklists, preserveSelected = false) {{
   if (preserveSelected) {{
     document.querySelectorAll('.chk-chk:checked').forEach(el => prev.add(el.dataset.filename));
   }}
+  const isWeb = activePlatform() === 'web';
+  const hasWebChk = checklists.some(c => c.name === 'web_responsive');
   grid.innerHTML = checklists.map(c => {{
-    const checked = preserveSelected ? prev.has(c.filename) : (c.name === 'default');
+    const defaultPick = (isWeb && hasWebChk) ? (c.name === 'web_responsive') : (c.name === 'default');
+    const checked = preserveSelected ? prev.has(c.filename) : defaultPick;
     const tag = c.source === 'custom'
       ? '<span class="chk-tag">tuỳ chỉnh</span>'
       : (c.source === 'overridden' ? '<span class="chk-tag overridden">đã sửa</span>' : '');
@@ -2346,12 +2495,25 @@ async function deleteChecklist(filename, isRevert) {{
 }}
 
 function gatherPayload() {{
+  const plat = activePlatform();
   const matrix = [...document.querySelectorAll('.prof-chk:checked')].map(el => el.value);
   const checklists = [...document.querySelectorAll('.chk-chk:checked')].map(el => el.value);
+  const webUrl = (document.getElementById('web_url')?.value || '').trim();
+  const webBrowser = document.getElementById('web_browser')?.value || 'auto';
+  const webViewport = document.getElementById('web_viewport')?.value || '1440x900';
+  const webStorageState = (document.getElementById('web_storage_state')?.value || '').trim();
+  const webShowBrowser = Boolean(document.getElementById('web_show_browser')?.checked);
+  const webFullPage = Boolean(document.getElementById('web_full_page')?.checked);
   return {{
     mode: CURRENT_MODE,
-    platform: document.getElementById('platform').value,
+    platform: plat,
     wda_url: document.getElementById('wda_url').value.trim(),
+    web_url: webUrl,
+    web_browser: webBrowser,
+    web_headless: !webShowBrowser,
+    web_storage_state: webStorageState,
+    web_full_page: webFullPage,
+    wm_size: plat === 'web' ? webViewport : '',
     serial: document.getElementById('serial').value.trim(),
     avd: document.getElementById('avd').value.trim(),
     apk_path: document.getElementById('apk_path').value.trim(),
@@ -2397,17 +2559,25 @@ function updateCliPreview() {{
   const p = gatherPayload();
   const parts = ['python -m mobile_visual_qa', p.mode];
   if (p.mode === 'run' || p.mode === 'replay') {{
-    if (p.platform === 'ios') {{
+    if (p.platform === 'web') {{
+      parts.push('--platform', 'web');
+      if (p.web_url) parts.push('--url', `"${{p.web_url}}"`);
+      if (p.web_browser && p.web_browser !== 'auto') parts.push('--browser', p.web_browser);
+      if (!p.web_headless) parts.push('--show-browser');
+      if (p.web_full_page) parts.push('--full-page');
+      if (p.web_storage_state) parts.push('--storage-state', `"${{p.web_storage_state}}"`);
+    }} else if (p.platform === 'ios') {{
       parts.push('--platform', 'ios');
       if (p.wda_url) parts.push('--wda-url', p.wda_url);
       if (p.apk_path) parts.push('--app', `"${{p.apk_path}}"`);
       if (p.package) parts.push('--bundle-id', p.package);
+      if (p.serial) parts.push('--serial', p.serial);
     }} else {{
       if (p.apk_path) parts.push('--apk', `"${{p.apk_path}}"`);
       if (p.package) parts.push('--package', p.package);
       if (p.avd) parts.push('--avd', p.avd);
+      if (p.serial) parts.push('--serial', p.serial);
     }}
-    if (p.serial) parts.push('--serial', p.serial);
     const m = [...p.matrix, ...(p.custom_profile ? [p.custom_profile] : [])];
     if (m.length) parts.push('--matrix', m.join(','));
   }}

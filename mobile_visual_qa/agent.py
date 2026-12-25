@@ -639,7 +639,7 @@ class ExplorationAgent:
             wm_size=self.config.wm_size,
             density=self.config.density,
             font_scale=self.config.font_scale,
-            orientation="portrait",
+            orientation="auto" if self.config.platform == "web" else "portrait",
         )
         output_dir = Path(self.config.output_dir)
         screenshots_dir = output_dir / "screenshots"
@@ -1183,6 +1183,7 @@ class ExplorationAgent:
                 wm_size=self.config.wm_size,
                 density=self.config.density,
                 font_scale=self.config.font_scale,
+                orientation="auto" if self.config.platform == "web" else "portrait",
             )
         ]
 

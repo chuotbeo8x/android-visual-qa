@@ -54,6 +54,8 @@ class DeviceInfo:
 
     @property
     def os_label(self) -> str:
+        if self.platform == "web":
+            return "Web"
         return "iOS" if self.platform == "ios" else "Android"
 
     def to_dict(self) -> dict[str, object]:
@@ -215,6 +217,31 @@ def parse_logcat_issues(logcat_text: str, package: str = "") -> list[LogcatFindi
                 add_finding("strict_mode", line, i, min(len(lines), i + 12))
                 i += 1
                 continue
+
+        if "[WEB_JS_ERROR]" in line:
+            add_finding("web_js_error", line.replace("[WEB_JS_ERROR]", "").strip() or line, i, min(len(lines), i + 5))
+            i += 1
+            continue
+
+        if "[WEB_CONSOLE_ERROR]" in line:
+            add_finding("web_console_error", line.replace("[WEB_CONSOLE_ERROR]", "").strip() or line, i, min(len(lines), i + 3))
+            i += 1
+            continue
+
+        if "[WEB_HTTP_ERROR]" in line:
+            add_finding("web_http_error", line.replace("[WEB_HTTP_ERROR]", "").strip() or line, i, min(len(lines), i + 2))
+            i += 1
+            continue
+
+        if "[WEB_BROKEN_IMAGE]" in line:
+            add_finding("web_broken_image", line.replace("[WEB_BROKEN_IMAGE]", "").strip() or line, i, min(len(lines), i + 2))
+            i += 1
+            continue
+
+        if "[WEB_HORIZONTAL_OVERFLOW]" in line:
+            add_finding("web_horizontal_overflow", line.replace("[WEB_HORIZONTAL_OVERFLOW]", "").strip() or line, i, min(len(lines), i + 2))
+            i += 1
+            continue
 
         i += 1
 

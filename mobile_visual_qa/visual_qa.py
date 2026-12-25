@@ -207,11 +207,23 @@ def _parse_issues(raw_issues: Any, source: str = "vlm") -> list[VisualIssue]:
 
 
 def _derive_status(explicit: str, issues: list[VisualIssue], logcat_findings: list[LogcatFinding]) -> str:
-    if any(f.kind in FATAL_LOGCAT_KINDS for f in logcat_findings):
+    if any(f.kind in FATAL_LOGCAT_KINDS or f.kind == "web_js_error" for f in logcat_findings):
         return "fail"
     if any(i.severity in ("critical", "high") for i in issues):
         return "fail"
-    if issues or any(f.kind in ("flutter_overflow", "flutter_exception", "unhandled_exception") for f in logcat_findings):
+    if issues or any(
+        f.kind
+        in (
+            "flutter_overflow",
+            "flutter_exception",
+            "unhandled_exception",
+            "web_console_error",
+            "web_http_error",
+            "web_broken_image",
+            "web_horizontal_overflow",
+        )
+        for f in logcat_findings
+    ):
         return "warning"
     val = explicit.strip().lower()
     return val if val in ("pass", "warning", "fail") else "pass"

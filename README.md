@@ -160,6 +160,30 @@ Cần chạy trên **macOS có Xcode** và bật **WebDriverAgent (WDA)** (cổn
   ```
 - **Lưu ý Windows**: bạn vẫn dùng được 3 chế độ `audit`, `compare`, `figma-compare` cho ảnh chụp màn hình iPhone (chọn nút *Mẫu iOS / iPhone 5.8% / 3.0%* để tự cắt Dynamic Island & Home Indicator).
 
+### 7. Kiểm thử Website / Web App (Playwright)
+Cài thêm gói tuỳ chọn `playwright` (không bắt buộc nếu chỉ test mobile; ưu tiên dùng **Google Chrome / Microsoft Edge sẵn có trên máy**, không cần tải thêm Chromium):
+```bash
+python3 -m pip install "mobile-visual-qa[web]"   # hoặc: pip install playwright
+python3 -m mobile_visual_qa doctor
+```
+Ví dụ chạy CLI cho Web Responsive:
+```bash
+python3 -m mobile_visual_qa run \
+  --url https://example.com \
+  --matrix web-desktop,web-mobile,web-desktop-dark \
+  --checklist checklists/web_responsive.md \
+  --provider gemini
+
+# Hoặc mở cửa sổ trình duyệt, chụp full-page và truyền session đăng nhập:
+python3 -m mobile_visual_qa run \
+  --url http://localhost:3000 \
+  --browser chrome \
+  --show-browser \
+  --full-page \
+  --storage-state path/to/storage_state.json
+```
+Hệ thống tự gom thêm lỗi **JS runtime (`pageerror`)**, **`console.error`**, **HTTP 4xx/5xx**, **ảnh vỡ (`naturalWidth === 0`)** và **tràn ngang màn hình (`scrollWidth > innerWidth`)** vào báo cáo HTML.
+
 ## Lưu ý ABI cho Emulator
 Emulator Linux/CI KVM thường chạy `x86_64`, còn điện thoại thật chạy `arm64-v8a`. Nếu gặp `INSTALL_FAILED_NO_MATCHING_ABIS` với app Flutter, build bản debug cho emulator bằng:
 ```bash
@@ -172,9 +196,9 @@ python3 -m unittest discover -s tests -v
 ```
 
 ## Lưu ý Web UI theo hệ điều hành
-- Trên **Windows / Linux**, bảng điều khiển mặc định chỉ hiển thị phần **Android** (`.apk`, `Package name`, `ADB`/`KVM`, từ chối `.ipa`).
-- Trên **macOS**, bảng điều khiển mặc định chỉ hiển thị phần **iOS** (`.ipa`/`.app`, `Bundle ID`, `Xcode`/`WDA`, từ chối `.apk`).
-- Dùng cờ nâng cao nếu muốn ép chế độ: `python3 -m mobile_visual_qa ui --platform auto|android|ios|all`.
+- Trên **Windows / Linux**, bảng điều khiển mặc định cho chọn **Android** hoặc **Web** (`.apk`, `Package name`, `ADB`/`KVM`, ẩn iOS và từ chối `.ipa`).
+- Trên **macOS**, bảng điều khiển mặc định cho chọn **iOS** hoặc **Web** (`.ipa`/`.app`, `Bundle ID`, `Xcode`/`WDA`, ẩn Android và từ chối `.apk`).
+- Dùng cờ nâng cao nếu muốn ép chế độ: `python3 -m mobile_visual_qa ui --platform auto|android|ios|web|all`.
 
 ## Mã nguồn mở & Cộng đồng
 - **Đóng góp**: Xem [CONTRIBUTING.md](CONTRIBUTING.md)

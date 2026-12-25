@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sys
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,7 @@ from .config import (
     STRATEGY_CHOICES,
     SUPPORTED_PROVIDERS,
     TOOL_ROOT,
+    WEB_BROWSER_CHOICES,
     EmulatorConfig,
     RunConfig,
     TestProfile,
@@ -43,6 +45,7 @@ from .ios import IosClient, check_wda_status, list_ios_devices
 from .reporter import write_reports
 from .visual_qa import VisualQaAnalyzer, evaluate_quality_gate, resolve_figma_pairs
 from .vlm import VlmError, create_vlm_client
+from .web import WebClient, check_web_env, normalize_web_url
 
 
 def configure_utf8_stdio() -> None:
@@ -115,7 +118,38 @@ def _add_device_args(parser: argparse.ArgumentParser) -> None:
         "--platform",
         choices=PLATFORM_CHOICES,
         default=None,
-        help="Nền tảng mục tiêu: android (mặc định) hoặc ios (iPhone/Simulator qua WebDriverAgent).",
+        help="Nền tảng mục tiêu: android (mặc định), ios (WebDriverAgent), hoặc web (Playwright).",
+    )
+    parser.add_argument(
+        "--url",
+        dest="web_url",
+        default=None,
+        help="URL trang web cần kiểm tra (dùng cho --platform web; tự bật web nếu truyền --url).",
+    )
+    parser.add_argument(
+        "--browser",
+        dest="web_browser",
+        choices=WEB_BROWSER_CHOICES,
+        default=None,
+        help="Trình duyệt cho Playwright (mặc định auto: ưu tiên Chrome/Edge có sẵn trên máy).",
+    )
+    parser.add_argument(
+        "--show-browser",
+        action="store_true",
+        help="Hiển thị cửa sổ trình duyệt khi test Web (mặc định chạy ẩn headless).",
+    )
+    parser.add_argument(
+        "--storage-state",
+        dest="web_storage_state",
+        type=Path,
+        default=None,
+        help="File storage_state.json của Playwright chứa cookie/session đăng nhập.",
+    )
+    parser.add_argument(
+        "--full-page",
+        dest="web_full_page",
+        action="store_true",
+        help="Chụp ảnh toàn trang (full page) khi test Web.",
     )
     parser.add_argument(
         "--wda-url",
@@ -146,9 +180,9 @@ def _add_device_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--matrix",
         default=None,
-        help="Danh sách profile cách nhau bằng dấu phẩy (vd: light,dark,large-font,compact hoặc custom:dark=1,font=1.3).",
+        help="Danh sách profile cách nhau bằng dấu phẩy (vd: light,dark,large-font hoặc web-desktop,web-mobile).",
     )
-    parser.add_argument("--wm-size", default=None, help="Giả lập kích thước màn hình (vd: 720x1280).")
+    parser.add_argument("--wm-size", default=None, help="Giả lập kích thước màn hình (vd: 720x1280 hoặc 1440x900).")
     parser.add_argument("--density", type=int, default=None, help="Giả lập DPI màn hình (vd: 320).")
     parser.add_argument("--font-scale", type=float, default=None, help="Giả lập cỡ chữ (vd: 1.35).")
     parser.add_argument("--step-delay", type=float, default=None, help="Thời gian chờ giữa thao tác (giây).")
@@ -162,12 +196,12 @@ def _add_device_args(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mobile-visual-qa",
-        description="Hệ thống AI tự điều khiển Android APK và soi lỗi giao diện (Visual QA).",
+        description="Hệ thống AI tự điều khiển Android/iOS/Web và soi lỗi giao diện (Visual QA).",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
     # run
-    p_run = sub.add_parser("run", help="Cài APK -> AI tự khám phá (hoặc matrix) -> Chấm Visual QA -> Báo cáo.")
+    p_run = sub.add_parser("run", help="Cài app / mở URL -> AI tự khám phá (hoặc matrix) -> Chấm Visual QA -> Báo cáo.")
     _add_device_args(p_run)
     _add_vlm_args(p_run)
     p_run.add_argument("--max-steps", type=int, default=None, help="Số bước tối đa AI khám phá.")
@@ -175,7 +209,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--strategy", choices=STRATEGY_CHOICES, default=None, help="Chiến lược khám phá.")
     p_run.add_argument("--scenario", action="append", default=None, help="Kịch bản kiểm tra (dùng với --strategy guided).")
     p_run.add_argument("--forbid-label", action="append", default=None, help="Từ khoá nhãn cấm bấm (guardrail).")
-    p_run.add_argument("--deep-link", action="append", default=None, help="URI deep link cần mở và chụp trước khi khám phá.")
+    p_run.add_argument("--deep-link", action="append", default=None, help="URI deep link hoặc path cần mở và chụp trước khi khám phá.")
 
     # replay
     p_replay = sub.add_parser("replay", help="Chạy lại recorded_flow.json (0 token điều hướng) -> Chấm Visual QA.")
@@ -203,7 +237,7 @@ def build_parser() -> argparse.ArgumentParser:
     # figma-compare
     p_fig = sub.add_parser(
         "figma-compare",
-        help="Đối chiếu ngữ nghĩa thiết kế giữa App thực tế và Figma (PNG folder hoặc Figma API + Design Tokens).",
+        help="Đối chiếu ngữ nghĩa thiết kế giữa App/Web thực tế và Figma (PNG folder hoặc Figma API + Design Tokens).",
     )
     p_fig.add_argument("--app-dir", type=Path, required=True, help="Thư mục ảnh chụp app (.png) hoặc 1 file ảnh .png.")
     p_fig.add_argument("--figma-dir", type=Path, default=None, help="Thư mục ảnh export từ Figma.")
@@ -235,9 +269,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_ui.add_argument("--no-browser", action="store_true", help="Không tự mở trình duyệt.")
     p_ui.add_argument(
         "--platform",
-        choices=("auto", "android", "ios", "all"),
+        choices=("auto", "android", "ios", "web", "all"),
         default="auto",
-        help="Chế độ giao diện: auto (Windows/Linux=android, macOS=ios), android, ios, hoặc all.",
+        help="Chế độ giao diện: auto (Windows/Linux=android+web, macOS=ios+web), android, ios, web, hoặc all.",
     )
     p_ui.add_argument("--output-root", type=Path, default=None, help="Thư mục gốc lưu kết quả chạy & upload APK.")
 
@@ -337,14 +371,27 @@ def _build_config_from_args(args: argparse.Namespace) -> RunConfig:
 
     baseline_val = getattr(args, "cmp_baseline_dir", None) or pick("baseline_dir", "baseline_dir", None)
     apk_val = pick("apk", "apk_path", None)
+    raw_web_url = str(pick("web_url", "web_url", "") or "").strip()
+    explicit_platform = getattr(args, "platform", None) or file_cfg.get("platform")
+    platform = str(explicit_platform or ("web" if raw_web_url else "android")).strip().lower()
+    norm_web_url = normalize_web_url(raw_web_url) if (platform == "web" and raw_web_url) else raw_web_url
+    pkg_val = str(pick("package", "package", DEFAULT_PACKAGE))
+    if platform == "web" and norm_web_url and (not pkg_val or pkg_val == DEFAULT_PACKAGE):
+        pkg_val = urllib.parse.urlparse(norm_web_url).netloc or norm_web_url
+    web_storage = pick("web_storage_state", "web_storage_state", None)
 
     return RunConfig(
         apk_path=Path(apk_val) if apk_val else None,
-        package=str(pick("package", "package", DEFAULT_PACKAGE)),
+        package=pkg_val,
         activity=str(pick("activity", "activity", DEFAULT_ACTIVITY)),
         serial=pick("serial", "serial", None),
-        platform=str(pick("platform", "platform", "android") or "android").strip().lower(),
+        platform=platform,
         wda_url=str(pick("wda_url", "wda_url", "") or "").strip(),
+        web_url=norm_web_url,
+        web_browser=str(pick("web_browser", "web_browser", "auto") or "auto").strip().lower(),
+        web_headless=not bool(getattr(args, "show_browser", False)) and bool(file_cfg.get("web_headless", True)),
+        web_storage_state=Path(web_storage) if web_storage else None,
+        web_full_page=bool(getattr(args, "web_full_page", False) or file_cfg.get("web_full_page", False)),
         output_dir=Path(pick("output", "output_dir", "output/latest")),
         max_steps=int(pick("max_steps", "max_steps", 15)),
         step_delay_sec=float(pick("step_delay", "step_delay_sec", 1.2)),
@@ -448,6 +495,20 @@ def _cmd_doctor() -> int:
             print(f"[OK] Thiết bị iOS ({kind}): {d['model']} ({d['serial']}) — iOS {d.get('android_version') or '?'}")
     else:
         print("[INFO] Chưa phát hiện iOS Simulator (Booted) hoặc iPhone kết nối qua WDA.")
+
+    print("--- Hỗ trợ Web (Playwright / Trình duyệt) ---")
+    web_env = check_web_env()
+    pw_ok = bool(web_env.get("playwright_installed"))
+    print(
+        f"[{'OK' if pw_ok else 'INFO'}] Playwright: "
+        f"{'đã cài' if pw_ok else 'chưa cài (chạy: pip install \"mobile-visual-qa[web]\")'}"
+    )
+    browsers = web_env.get("browsers") or []
+    if browsers:
+        for b in browsers:
+            print(f"[OK] Trình duyệt hệ thống: {b['name']} ({b['path']})")
+    else:
+        print("[INFO] Chưa thấy Chrome/Edge/Chromium hệ thống (có thể cài: python -m playwright install chromium).")
     return 0
 
 
@@ -520,48 +581,63 @@ def _run_with_optional_emulator(config: RunConfig, mode: str, flow_path: Path | 
     vlm = create_vlm_client(config.vlm)
 
     def execute(serial: str | None) -> int:
-        if config.platform == "ios":
-            device_client: Any = IosClient(udid=serial, wda_url=config.wda_url)
+        if config.platform == "web":
+            if not config.web_url:
+                raise ValueError("Chế độ web cần truyền --url (ví dụ: --url https://example.com).")
+            device_client: Any = WebClient(
+                config.web_url,
+                browser=config.web_browser,
+                headless=config.web_headless,
+                storage_state=config.web_storage_state,
+                full_page=config.web_full_page,
+            )
+        elif config.platform == "ios":
+            device_client = IosClient(udid=serial, wda_url=config.wda_url)
         else:
             device_client = AdbClient(serial=serial)
-        if config.apk_path and (not config.package or config.package == DEFAULT_PACKAGE):
-            detected_pkg = device_client.detect_package_from_apk(config.apk_path)
-            if detected_pkg:
-                config.package = detected_pkg
+        try:
+            if config.apk_path and (not config.package or config.package == DEFAULT_PACKAGE):
+                detected_pkg = device_client.detect_package_from_apk(config.apk_path)
+                if detected_pkg:
+                    config.package = detected_pkg
 
-        agent = ExplorationAgent(device_client, vlm, config)
-        if mode == "replay" and flow_path is not None:
-            print(f"[1/2] Đang replay luồng từ {flow_path} (0 token điều hướng)...")
-            exploration = agent.run_replay(flow_path)
-        elif config.matrix_profiles:
-            names = ", ".join(p.name for p in config.matrix_profiles)
-            print(f"[1/2] AI khám phá {config.package} & replay matrix [{names}]...")
-            exploration = agent.run_matrix()
-        else:
-            print(f"[1/2] AI đang khám phá {config.package} (tối đa {config.max_steps} bước, chiến lược={config.strategy})...")
-            exploration = agent.run_explore()
+            agent = ExplorationAgent(device_client, vlm, config)
+            if mode == "replay" and flow_path is not None:
+                print(f"[1/2] Đang replay luồng từ {flow_path} (0 token điều hướng)...")
+                exploration = agent.run_replay(flow_path)
+            elif config.matrix_profiles:
+                names = ", ".join(p.name for p in config.matrix_profiles)
+                print(f"[1/2] AI khám phá {config.package} & replay matrix [{names}]...")
+                exploration = agent.run_matrix()
+            else:
+                print(f"[1/2] AI đang khám phá {config.package} (tối đa {config.max_steps} bước, chiến lược={config.strategy})...")
+                exploration = agent.run_explore()
 
-        print(f"[2/2] Đang chấm Visual QA bằng {config.vlm.provider}/{config.vlm.qa_model} (+ static/pixel checks)...")
-        density_dpi = exploration.device_info.density_dpi if exploration.device_info else (480 if config.platform == "ios" else 420)
-        analyzer = VisualQaAnalyzer(vlm, config)
-        audits = analyzer.audit_steps(exploration.steps, exploration.screen_size, density_dpi=density_dpi)
-        exploration.total_input_tokens += analyzer.total_input_tokens
-        exploration.total_output_tokens += analyzer.total_output_tokens
+            print(f"[2/2] Đang chấm Visual QA bằng {config.vlm.provider}/{config.vlm.qa_model} (+ static/pixel checks)...")
+            default_dpi = 160 if config.platform == "web" else (480 if config.platform == "ios" else 420)
+            density_dpi = exploration.device_info.density_dpi if exploration.device_info else default_dpi
+            analyzer = VisualQaAnalyzer(vlm, config)
+            audits = analyzer.audit_steps(exploration.steps, exploration.screen_size, density_dpi=density_dpi)
+            exploration.total_input_tokens += analyzer.total_input_tokens
+            exploration.total_output_tokens += analyzer.total_output_tokens
 
-        gate_passed, gate_msg = evaluate_quality_gate(audits, exploration.logcat_findings, config.fail_on)
-        written = write_reports(
-            config.output_dir,
-            config,
-            exploration,
-            audits,
-            exploration.logcat_findings,
-            gate_passed=gate_passed,
-            gate_message=gate_msg,
-        )
-        _print_summary(written, len(audits), len(exploration.logcat_findings), gate_passed, gate_msg)
-        return 0 if gate_passed else 3
+            gate_passed, gate_msg = evaluate_quality_gate(audits, exploration.logcat_findings, config.fail_on)
+            written = write_reports(
+                config.output_dir,
+                config,
+                exploration,
+                audits,
+                exploration.logcat_findings,
+                gate_passed=gate_passed,
+                gate_message=gate_msg,
+            )
+            _print_summary(written, len(audits), len(exploration.logcat_findings), gate_passed, gate_msg)
+            return 0 if gate_passed else 3
+        finally:
+            if hasattr(device_client, "close"):
+                device_client.close()
 
-    if config.platform != "ios" and config.emulator.avd_name:
+    if config.platform not in ("ios", "web") and config.emulator.avd_name:
         print(f"Đang khởi động Android Emulator AVD '{config.emulator.avd_name}'...")
         with EmulatorManager(config.emulator) as serial:
             return execute(serial)

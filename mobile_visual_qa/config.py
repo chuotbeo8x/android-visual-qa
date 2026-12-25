@@ -86,7 +86,8 @@ PROVIDER_ENV_VARS: dict[str, tuple[str, ...]] = {
 }
 
 SUPPORTED_PROVIDERS = ("gemini", "claude", "openai", "mock")
-PLATFORM_CHOICES = ("android", "ios")
+PLATFORM_CHOICES = ("android", "ios", "web")
+WEB_BROWSER_CHOICES = ("auto", "chrome", "msedge", "chromium", "firefox", "webkit")
 DEFAULT_WDA_URL = "http://127.0.0.1:8100"
 STRATEGY_CHOICES = ("breadth", "deep", "chaos", "guided")
 FAIL_ON_CHOICES = ("none", "critical", "high", "medium", "low")
@@ -198,6 +199,41 @@ BUILTIN_PROFILES: dict[str, TestProfile] = {
         offline=True,
         orientation="portrait",
         description="Tắt Wi-Fi/Data để soi trạng thái mất mạng & retry UI.",
+    ),
+    "web-desktop": TestProfile(
+        name="web-desktop",
+        dark_mode=False,
+        wm_size="1440x900",
+        orientation="landscape",
+        description="Web Desktop 1440×900 (chế độ sáng).",
+    ),
+    "web-desktop-dark": TestProfile(
+        name="web-desktop-dark",
+        dark_mode=True,
+        wm_size="1440x900",
+        orientation="landscape",
+        description="Web Desktop 1440×900 (chế độ tối — prefers-color-scheme: dark).",
+    ),
+    "web-tablet": TestProfile(
+        name="web-tablet",
+        dark_mode=False,
+        wm_size="768x1024",
+        orientation="portrait",
+        description="Web Tablet 768×1024 (breakpoint máy tính bảng).",
+    ),
+    "web-mobile": TestProfile(
+        name="web-mobile",
+        dark_mode=False,
+        wm_size="390x844",
+        orientation="portrait",
+        description="Web Mobile 390×844 (breakpoint điện thoại).",
+    ),
+    "web-mobile-dark": TestProfile(
+        name="web-mobile-dark",
+        dark_mode=True,
+        wm_size="390x844",
+        orientation="portrait",
+        description="Web Mobile 390×844 (chế độ tối).",
     ),
 }
 
@@ -377,6 +413,11 @@ class RunConfig:
     serial: str | None = None
     platform: str = "android"
     wda_url: str = ""
+    web_url: str = ""
+    web_browser: str = "auto"
+    web_headless: bool = True
+    web_storage_state: Path | None = None
+    web_full_page: bool = False
     output_dir: Path = field(default_factory=lambda: Path("output/latest"))
     max_steps: int = 15
     step_delay_sec: float = 1.2
@@ -421,6 +462,11 @@ class RunConfig:
             "serial": self.serial,
             "platform": self.platform,
             "wda_url": self.wda_url,
+            "web_url": self.web_url,
+            "web_browser": self.web_browser,
+            "web_headless": self.web_headless,
+            "web_storage_state": str(self.web_storage_state) if self.web_storage_state else None,
+            "web_full_page": self.web_full_page,
             "output_dir": str(self.output_dir),
             "max_steps": self.max_steps,
             "step_delay_sec": self.step_delay_sec,
